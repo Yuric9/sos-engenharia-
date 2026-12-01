@@ -86,7 +86,8 @@ export function SearchInput({ className = '', ...props }: InputHTMLAttributes<HT
   return (
     <label className={`ui-search ${className}`.trim()}>
       <Search size={17} aria-hidden="true" />
-      <input {...props} />
+      {/* O rótulo só tem o ícone: sem aria-label o campo ficaria sem nome. */}
+      <input aria-label={props['aria-label'] ?? props.placeholder} {...props} />
     </label>
   );
 }

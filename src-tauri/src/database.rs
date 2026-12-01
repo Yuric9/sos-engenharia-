@@ -545,7 +545,9 @@ pub fn save_snapshot_checked(key: &str, value_json: &str) -> std::result::Result
         let merged = keep_stored_credentials(value_json, stored.as_deref())?;
         return save_snapshot(key, &merged, actor, true);
     }
-    save_snapshot(key, value_json, actor, true)
+    // A carga inicial dos cadastros padrão não é auditada item por item (seriam centenas de
+    // "criações" sem autor); o primeiro administrador, sim.
+    save_snapshot(key, value_json, actor, exists)
 }
 
 /// `with_audit` fica desligado só para as tentativas de login, que têm auditoria própria.
@@ -715,6 +717,16 @@ pub fn replace_orders(order_jsons: &[String], user_id: Option<i64>) -> std::resu
     audit(&tx, user_id, "IMPORT", None, None, None).map_err(|e| e.to_string())?;
     tx.commit().map_err(|e| e.to_string())?;
     Ok(())
+}
+
+pub fn list_audit(
+    entity: Option<&str>,
+    search: Option<&str>,
+    limit: i64,
+    offset: i64,
+) -> std::result::Result<Vec<crate::audit_log::AuditEntry>, String> {
+    let conn = open().map_err(|e| e.to_string())?;
+    crate::audit_log::query(&conn, entity, search, limit, offset)
 }
 
 pub fn database_location() -> String {

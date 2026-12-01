@@ -1,3 +1,4 @@
+mod audit_log;
 mod backup_verify;
 mod database;
 mod portable;
@@ -86,6 +87,16 @@ fn auth_logout() {
     session::logout()
 }
 #[tauri::command]
+fn list_audit(
+    entity: Option<String>,
+    search: Option<String>,
+    limit: i64,
+    offset: i64,
+) -> Result<Vec<audit_log::AuditEntry>, String> {
+    session::require_admin()?;
+    database::list_audit(entity.as_deref(), search.as_deref(), limit, offset)
+}
+#[tauri::command]
 fn auth_session() -> Option<i64> {
     session::current().map(|s| s.user_id)
 }
@@ -111,7 +122,8 @@ pub fn run() {
             backup_self_test,
             auth_login,
             auth_logout,
-            auth_session
+            auth_session,
+            list_audit
         ])
         .run(tauri::generate_context!())
         .expect("erro ao iniciar S.O.S");
