@@ -21,6 +21,8 @@ jobs:
         run: npm run format:check
       - name: Automated tests
         run: npm test
+      - name: Rust formatting
+        run: cargo fmt --check --manifest-path src-tauri/Cargo.toml
       - name: Typecheck
         run: npm run typecheck
       - name: UI audit

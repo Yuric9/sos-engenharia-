@@ -91,7 +91,11 @@ pub fn require_admin() -> Result<Session, String> {
 /// sobre a secretaria, e a comparação ignora acentos e maiúsculas.
 pub fn order_scope(order: &Value) -> Scope {
     let text = |key: &str| order.get(key).and_then(Value::as_str).unwrap_or("").trim();
-    let source = if text("importOrigin").is_empty() { text("secretaria") } else { text("importOrigin") };
+    let source = if text("importOrigin").is_empty() {
+        text("secretaria")
+    } else {
+        text("importOrigin")
+    };
     let plain = strip_accents(&source.to_lowercase());
     if plain.contains("saude") {
         Scope::Saude
@@ -147,8 +151,13 @@ pub fn evaluate_login(
         u.get("active").and_then(Value::as_bool).unwrap_or(false)
             && u.get("login").and_then(Value::as_str).map(|l| l.to_lowercase()) == Some(wanted.clone())
     });
-    let invalid = LoginResult { user: None, reason: Some("INVALID") };
-    let Some(user) = found else { return (invalid, None, false) };
+    let invalid = LoginResult {
+        user: None,
+        reason: Some("INVALID"),
+    };
+    let Some(user) = found else {
+        return (invalid, None, false);
+    };
 
     let locked_until = user
         .get("lockedUntil")
@@ -156,7 +165,14 @@ pub fn evaluate_login(
         .and_then(|s| DateTime::parse_from_rfc3339(s).ok())
         .map(|d| d.with_timezone(&Utc));
     if locked_until.is_some_and(|until| until > now) {
-        return (LoginResult { user: None, reason: Some("LOCKED") }, None, false);
+        return (
+            LoginResult {
+                user: None,
+                reason: Some("LOCKED"),
+            },
+            None,
+            false,
+        );
     }
 
     let hash = user.get("passwordHash").and_then(Value::as_str).unwrap_or("");
@@ -174,20 +190,33 @@ pub fn evaluate_login(
         obj.insert(
             "lockedUntil".into(),
             if locked {
-                Value::from((now + Duration::minutes(LOCK_MINUTES)).to_rfc3339_opts(chrono::SecondsFormat::Millis, true))
+                Value::from(
+                    (now + Duration::minutes(LOCK_MINUTES)).to_rfc3339_opts(chrono::SecondsFormat::Millis, true),
+                )
             } else {
                 Value::Null
             },
         );
         let reason = if locked { "LOCKED" } else { "INVALID" };
-        return (LoginResult { user: None, reason: Some(reason) }, None, true);
+        return (
+            LoginResult {
+                user: None,
+                reason: Some(reason),
+            },
+            None,
+            true,
+        );
     }
 
     obj.insert("failedAttempts".into(), Value::from(0));
     obj.insert("lockedUntil".into(), Value::Null);
     let session = Session {
         user_id: obj.get("id").and_then(Value::as_i64).unwrap_or(0),
-        role: if obj.get("role").and_then(Value::as_str) == Some("ADMIN") { Role::Admin } else { Role::Operador },
+        role: if obj.get("role").and_then(Value::as_str) == Some("ADMIN") {
+            Role::Admin
+        } else {
+            Role::Operador
+        },
         scope: Scope::from_user(obj.get("scope").and_then(Value::as_str)),
     };
     let mut public = user.clone();
@@ -195,7 +224,14 @@ pub fn evaluate_login(
         fields.remove("passwordHash");
         fields.remove("passwordSalt");
     }
-    (LoginResult { user: Some(public), reason: None }, Some(session), true)
+    (
+        LoginResult {
+            user: Some(public),
+            reason: None,
+        },
+        Some(session),
+        true,
+    )
 }
 
 pub fn verify_password(password: &str, salt_hex: &str, hash_hex: &str) -> bool {
@@ -205,14 +241,21 @@ pub fn verify_password(password: &str, salt_hex: &str, hash_hex: &str) -> bool {
     let candidate: String = derived.iter().map(|b| format!("{b:02x}")).collect();
     // Comparação em tempo constante para não vazar quantos caracteres conferem.
     candidate.len() == hash_hex.len()
-        && candidate.bytes().zip(hash_hex.bytes()).fold(0u8, |acc, (a, b)| acc | (a ^ b)) == 0
+        && candidate
+            .bytes()
+            .zip(hash_hex.bytes())
+            .fold(0u8, |acc, (a, b)| acc | (a ^ b))
+            == 0
 }
 
 fn decode_hex(hex: &str) -> Option<Vec<u8>> {
     if hex.len() % 2 != 0 {
         return None;
     }
-    (0..hex.len()).step_by(2).map(|i| u8::from_str_radix(&hex[i..i + 2], 16).ok()).collect()
+    (0..hex.len())
+        .step_by(2)
+        .map(|i| u8::from_str_radix(&hex[i..i + 2], 16).ok())
+        .collect()
 }
 
 /// Faz o login usando os usuários gravados no SQLite e abre a sessão do backend.
@@ -270,7 +313,14 @@ mod tests {
         let (result, session, _) = evaluate_login(&mut list, " ADMIN ", "senha-segura", Utc::now());
         let user = result.user.expect("usuário");
         assert!(user.get("passwordHash").is_none() && user.get("passwordSalt").is_none());
-        assert_eq!(session, Some(Session { user_id: 7, role: Role::Admin, scope: Scope::Executivo }));
+        assert_eq!(
+            session,
+            Some(Session {
+                user_id: 7,
+                role: Role::Admin,
+                scope: Scope::Executivo
+            })
+        );
     }
 
     #[test]
@@ -281,7 +331,10 @@ mod tests {
             assert_eq!(evaluate_login(&mut list, "admin", "x", now).0.reason, Some("INVALID"));
         }
         assert_eq!(evaluate_login(&mut list, "admin", "x", now).0.reason, Some("LOCKED"));
-        assert_eq!(evaluate_login(&mut list, "admin", "senha-segura", now).0.reason, Some("LOCKED"));
+        assert_eq!(
+            evaluate_login(&mut list, "admin", "senha-segura", now).0.reason,
+            Some("LOCKED")
+        );
         let later = now + Duration::minutes(16);
         assert!(evaluate_login(&mut list, "admin", "senha-segura", later).1.is_some());
     }
@@ -290,26 +343,42 @@ mod tests {
     fn usuario_inativo_nao_entra() {
         let mut list = users();
         list[0]["active"] = json!(false);
-        assert!(evaluate_login(&mut list, "admin", "senha-segura", Utc::now()).1.is_none());
+        assert!(evaluate_login(&mut list, "admin", "senha-segura", Utc::now())
+            .1
+            .is_none());
     }
 
     #[test]
     fn classifica_area_da_os() {
         assert_eq!(order_scope(&json!({"secretaria": "Secretaria de SAÚDE"})), Scope::Saude);
         assert_eq!(order_scope(&json!({"secretaria": "Educação"})), Scope::Educacao);
-        assert_eq!(order_scope(&json!({"secretaria": "Saúde", "importOrigin": "Executivo"})), Scope::Executivo);
-        assert_eq!(order_scope(&json!({"secretaria": "Gabinete do Prefeito"})), Scope::Gabinete);
+        assert_eq!(
+            order_scope(&json!({"secretaria": "Saúde", "importOrigin": "Executivo"})),
+            Scope::Executivo
+        );
+        assert_eq!(
+            order_scope(&json!({"secretaria": "Gabinete do Prefeito"})),
+            Scope::Gabinete
+        );
     }
 
     #[test]
     fn operador_so_grava_a_propria_area() {
-        let saude = Session { user_id: 2, role: Role::Operador, scope: Scope::Saude };
+        let saude = Session {
+            user_id: 2,
+            role: Role::Operador,
+            scope: Scope::Saude,
+        };
         let os_saude = json!({"secretaria": "Saúde"});
         let os_educacao = json!({"secretaria": "Educação"});
         assert!(can_write_order(&saude, None, &os_saude));
         assert!(!can_write_order(&saude, None, &os_educacao));
         assert!(!can_write_order(&saude, Some(&os_educacao), &os_saude));
-        let gabinete = Session { user_id: 3, role: Role::Operador, scope: Scope::Gabinete };
+        let gabinete = Session {
+            user_id: 3,
+            role: Role::Operador,
+            scope: Scope::Gabinete,
+        };
         assert!(can_write_order(&gabinete, None, &os_educacao));
     }
 }
