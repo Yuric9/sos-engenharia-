@@ -445,6 +445,11 @@ const CREDENTIAL_FIELDS: &[&str] = &["passwordHash", "passwordSalt", "failedAtte
 
 /// Versão de `load_snapshot` usada pela tela: a lista de usuários vai sem hash e salt.
 pub fn load_snapshot_public(key: &str) -> std::result::Result<Option<String>, String> {
+    // Só as chaves conhecidas: a linha antiga `orders` (cópia de todas as O.S. de antes da
+    // migração) não pode ser lida por aqui, senão escaparia do filtro por área.
+    if !SNAPSHOT_KEYS.contains(&key) {
+        return Err("Tipo de dado desconhecido".into());
+    }
     let raw = load_snapshot(key)?;
     if key != SNAPSHOT_USERS {
         return Ok(raw);
@@ -605,12 +610,41 @@ pub fn load_orders(session: &Session) -> std::result::Result<Vec<String>, String
     Ok(out)
 }
 
+fn is_work_id(id: i64) -> std::result::Result<bool, String> {
+    let works: Vec<Value> = load_snapshot("works")?
+        .and_then(|raw| serde_json::from_str(&raw).ok())
+        .unwrap_or_default();
+    Ok(works.iter().any(|w| w.get("id").and_then(Value::as_i64) == Some(id)))
+}
+
+/// Anexo no formato antigo: conteúdo em `dataUrl` e ainda sem arquivo gravado.
+fn has_inline_attachment(order: &Value) -> bool {
+    order.get("attachments").and_then(Value::as_array).is_some_and(|items| {
+        items
+            .iter()
+            .any(|a| a.get("storedPath").and_then(Value::as_str).is_none() && a.get("dataUrl").is_some())
+    })
+}
+
 pub fn save_order(order_json: &str, session: &Session) -> std::result::Result<(), String> {
     let user_id = Some(session.user_id);
     // A permissão é conferida antes de `prepare_order`, que pode gravar arquivos de anexo.
     let incoming: Value = serde_json::from_str(order_json).map_err(|_| "JSON de O.S. inválido".to_string())?;
     let incoming_id = incoming.get("id").and_then(Value::as_i64).ok_or("O.S. sem id válido")?;
-    session::check_order_write(session, find_order(incoming_id)?.as_ref(), &incoming)?;
+    let existing = find_order(incoming_id)?;
+    session::check_order_write(session, existing.as_ref(), &incoming)?;
+    if !session.is_admin() {
+        // A pasta `anexos/os-{id}` também guarda arquivos de obras. Criar uma O.S. com o id de
+        // uma obra daria ao operador acesso aos arquivos dela.
+        if existing.is_none() && is_work_id(incoming_id)? {
+            return Err("Este identificador já pertence a uma obra.".into());
+        }
+        // Anexos chegam pelo comando `save_attachment`, que confere a permissão. Anexo embutido
+        // em base64 (formato antigo) só é aceito do Admin, porque gravaria o arquivo direto.
+        if has_inline_attachment(&incoming) {
+            return Err("Anexo inválido: envie o arquivo pelo botão de anexos.".into());
+        }
+    }
     let (id, number, json) = prepare_order(order_json)?;
     let mut conn = open().map_err(|e| e.to_string())?;
     let tx = conn.transaction().map_err(|e| e.to_string())?;
@@ -792,6 +826,18 @@ mod tests {
         assert!(check_attachment_access(&saude, None, AttachmentAccess::Create).is_ok());
         assert!(check_attachment_access(&saude, None, AttachmentAccess::Change).is_err());
         assert!(check_attachment_access(&admin(), None, AttachmentAccess::Change).is_ok());
+    }
+
+    #[test]
+    fn detecta_anexo_embutido_em_base64() {
+        assert!(has_inline_attachment(
+            &json!({"attachments": [{"id": "a", "dataUrl": "data:x"}]})
+        ));
+        assert!(!has_inline_attachment(
+            &json!({"attachments": [{"id": "a", "storedPath": "os-1/a.pdf", "dataUrl": "data:x"}]})
+        ));
+        assert!(!has_inline_attachment(&json!({"attachments": []})));
+        assert!(!has_inline_attachment(&json!({})));
     }
 
     #[test]
