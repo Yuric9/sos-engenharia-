@@ -36,6 +36,9 @@ import {
   readDesktopAttachment,
   saveDesktopAttachment,
 } from '../lib/nativeDb';
+import { notifyError, notifySuccess } from '../lib/notify';
+import { useDialog } from '../components/useDialog';
+import { estimateLabel, priorityLabel, statusLabel } from '../lib/labels';
 
 export default function WorkOrderDetail({
   os,
@@ -62,6 +65,7 @@ export default function WorkOrderDetail({
   const [messageOpen, setMessageOpen] = useState(false);
   const [messageKind, setMessageKind] = useState<MessageKind>('PREVISAO');
   const [messageDraft, setMessageDraft] = useState('');
+  const messageDialogRef = useDialog<HTMLDivElement>(() => setMessageOpen(false), messageOpen);
   const attachments = os.attachments || [];
   const history = os.history || [];
   const images = attachments.filter((a) => a.type.startsWith('image/'));
@@ -73,7 +77,7 @@ export default function WorkOrderDetail({
   const share = async () => {
     try {
       await navigator.clipboard.writeText(summary);
-      alert('Resumo copiado. Você pode colar no WhatsApp.');
+      notifySuccess('Resumo copiado. Você pode colar no WhatsApp.');
     } catch {
       prompt('Copie o resumo:', summary);
     }
@@ -108,7 +112,7 @@ export default function WorkOrderDetail({
     try {
       await navigator.clipboard.writeText(messageDraft);
       registerMessage();
-      alert('Mensagem copiada. Você pode colar no WhatsApp.');
+      notifySuccess('Mensagem copiada. Você pode colar no WhatsApp.');
       setMessageOpen(false);
     } catch {
       prompt('Copie a mensagem:', messageDraft);
@@ -139,7 +143,6 @@ export default function WorkOrderDetail({
   useEffect(() => {
     if (!viewer) return;
     const onKey = (e: KeyboardEvent) => {
-      if (e.key === 'Escape') setViewer(null);
       if (viewer.imageIndex === undefined) return;
       if (e.key === 'ArrowLeft') void navigateImage(-1);
       if (e.key === 'ArrowRight') void navigateImage(1);
@@ -154,12 +157,12 @@ export default function WorkOrderDetail({
   };
   const createAttachment = async (file: File): Promise<Attachment | null> => {
     if (!ALLOWED_MIME.has(file.type)) {
-      alert(`${file.name}: tipo de arquivo não permitido.`);
+      notifyError(`${file.name}: tipo de arquivo não permitido.`);
       return null;
     }
     const max = desktop ? DESKTOP_MAX_BYTES : WEB_MAX_BYTES;
     if (file.size > max) {
-      alert(`${file.name}: limite de ${desktop ? '10 MB' : '900 KB'} por arquivo.`);
+      notifyError(`${file.name}: limite de ${desktop ? '10 MB' : '900 KB'} por arquivo.`);
       return null;
     }
     const id = crypto.randomUUID();
@@ -169,7 +172,7 @@ export default function WorkOrderDetail({
       const dataBase64 = await fileToBase64(file);
       const saved = await saveDesktopAttachment(os.id, id, file.name, file.type, dataBase64);
       if (!saved.ok) {
-        alert(`${file.name}: não foi possível salvar o arquivo.\n\nMotivo: ${saved.error}`);
+        notifyError(`${file.name}: não foi possível salvar o arquivo.\n\nMotivo: ${saved.error}`);
         return null;
       }
       return {
@@ -201,7 +204,7 @@ export default function WorkOrderDetail({
       const next = [...attachments, ...added];
       onChange({ ...os, attachments: next, attachmentsCount: next.length });
     } catch {
-      alert('Não foi possível processar um ou mais arquivos selecionados.');
+      notifyError('Não foi possível processar um ou mais arquivos selecionados.');
     } finally {
       if (fileRef.current) fileRef.current.value = '';
     }
@@ -210,12 +213,14 @@ export default function WorkOrderDetail({
     if (desktop && a.storedPath && !a.type.startsWith('image/') && a.type !== 'application/pdf') {
       const opened = await openDesktopAttachment(a.storedPath);
       if (!opened.ok)
-        alert(`Não foi possível abrir este arquivo no programa padrão.\n\nMotivo: ${opened.error}`);
+        notifyError(
+          `Não foi possível abrir este arquivo no programa padrão.\n\nMotivo: ${opened.error}`
+        );
       return;
     }
     const url = await resolveUrl(a);
     if (!url) {
-      alert('Não foi possível abrir este arquivo.');
+      notifyError('Não foi possível abrir este arquivo.');
       return;
     }
     const index = a.type.startsWith('image/') ? images.findIndex((x) => x.id === a.id) : -1;
@@ -244,7 +249,7 @@ export default function WorkOrderDetail({
     if (desktop && a.storedPath) {
       const removed = await deleteDesktopAttachment(a.storedPath);
       if (!removed.ok)
-        alert(
+        notifyError(
           `O anexo foi retirado da O.S., mas o arquivo não pôde ser apagado do disco.\n\nMotivo: ${removed.error}`
         );
     }
@@ -259,8 +264,8 @@ export default function WorkOrderDetail({
       <OrderPrintSheet os={os} />
       <header className="topbar">
         <div className="title-row">
-          <button className="icon-btn" onClick={onBack}>
-            <ArrowLeft size={20} />
+          <button className="icon-btn" onClick={onBack} aria-label="Voltar">
+            <ArrowLeft size={20} aria-hidden="true" />
           </button>
           <div>
             <h1>O.S. {os.number}</h1>
@@ -302,9 +307,7 @@ export default function WorkOrderDetail({
       </header>
       <section className="detail-hero">
         <div>
-          <span className={`status s-${os.status.toLowerCase()}`}>
-            {os.status.replaceAll('_', ' ')}
-          </span>
+          <span className={`status s-${os.status.toLowerCase()}`}>{statusLabel(os.status)}</span>
           <h2>{os.serviceType}</h2>
           <p>{os.description}</p>
         </div>
@@ -336,9 +339,7 @@ export default function WorkOrderDetail({
         </article>
         <article>
           <span>Tempo previsto</span>
-          <strong>
-            {os.estimatedAmount} {os.estimatedUnit.toLowerCase()}
-          </strong>
+          <strong>{estimateLabel(os)}</strong>
         </article>
         <article>
           <span>Equipe</span>
@@ -365,7 +366,7 @@ export default function WorkOrderDetail({
             <dt>Ofício</dt>
             <dd>{os.officeDocument || 'Sem ofício vinculado'}</dd>
             <dt>Prioridade</dt>
-            <dd>{os.priority}</dd>
+            <dd>{priorityLabel(os.priority)}</dd>
             <dt>Atendida</dt>
             <dd>{os.attended ? 'Sim' : 'Não'}</dd>
             <dt>Observações</dt>
@@ -441,7 +442,13 @@ export default function WorkOrderDetail({
                           type="button"
                           onClick={() => openAttachment(a)}
                         >
-                          <img src={a.dataUrl || previews[a.id]} alt={a.name} />
+                          <img
+                            src={a.dataUrl || previews[a.id]}
+                            alt={a.name}
+                            width={160}
+                            height={120}
+                            loading="lazy"
+                          />
                           <span>Visualizar</span>
                         </button>
                         <div className="photo-meta">
@@ -524,7 +531,7 @@ export default function WorkOrderDetail({
               <p>
                 <b>Status atual</b>
                 <br />
-                {os.status.replaceAll('_', ' ')} — {os.progress}% concluído.
+                {statusLabel(os.status)} — {os.progress}% concluído.
               </p>
             </div>
             <div>
@@ -550,8 +557,7 @@ export default function WorkOrderDetail({
             <div>
               <b>{os.team}</b>
               <span>
-                {os.estimatedAmount} {os.estimatedUnit.toLowerCase()} previstas •{' '}
-                {os.workforceOrigin}
+                Previsto: {estimateLabel(os)} • {os.workforceOrigin}
               </span>
             </div>
           </div>
@@ -605,6 +611,7 @@ export default function WorkOrderDetail({
         <div
           role="dialog"
           aria-modal="true"
+          aria-labelledby="message-dialog-title"
           style={{
             position: 'fixed',
             inset: 0,
@@ -617,6 +624,8 @@ export default function WorkOrderDetail({
           onClick={() => setMessageOpen(false)}
         >
           <div
+            ref={messageDialogRef}
+            tabIndex={-1}
             style={{
               width: 'min(760px,96vw)',
               maxHeight: '90vh',
@@ -638,12 +647,19 @@ export default function WorkOrderDetail({
               }}
             >
               <div>
-                <h3 style={{ margin: '0 0 4px' }}>Mensagens da O.S.</h3>
+                <h3 id="message-dialog-title" style={{ margin: '0 0 4px' }}>
+                  Mensagens da O.S.
+                </h3>
                 <p className="hint" style={{ margin: 0 }}>
                   Escolha um modelo, revise o texto e copie para o WhatsApp.
                 </p>
               </div>
-              <button className="icon-btn" type="button" onClick={() => setMessageOpen(false)}>
+              <button
+                className="icon-btn"
+                type="button"
+                aria-label="Fechar"
+                onClick={() => setMessageOpen(false)}
+              >
                 <X size={20} />
               </button>
             </div>
@@ -694,6 +710,7 @@ export default function WorkOrderDetail({
               </button>
             </div>
             <textarea
+              aria-label="Texto da mensagem"
               value={messageDraft}
               onChange={(e) => setMessageDraft(e.target.value)}
               style={{

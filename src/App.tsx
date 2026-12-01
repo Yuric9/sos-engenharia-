@@ -13,6 +13,8 @@ import {
   HardDrive,
   FileSpreadsheet,
   HardHat,
+  Menu,
+  X,
 } from 'lucide-react';
 import Dashboard from './pages/Dashboard';
 import WorkOrderDetail from './pages/WorkOrderDetail';
@@ -62,6 +64,7 @@ import {
   SNAPSHOT_CATALOGS,
   SNAPSHOT_USERS,
 } from './lib/nativeDb';
+import { notifyError } from './lib/notify';
 
 type View =
   | 'dashboard'
@@ -130,6 +133,8 @@ export default function App() {
   const [users, setUsers] = useState<AppUser[]>(() => loadUsers());
   const [selected, setSelected] = useState<number | null>(null);
   const [view, setView] = useState<View>('dashboard');
+  // No celular o menu lateral fica recolhido para o conteúdo aparecer primeiro.
+  const [menuOpen, setMenuOpen] = useState(false);
   const [hydrating, setHydrating] = useState(desktop);
   const [databaseLocation, setDatabaseLocation] = useState<string | null>(null);
   const [loadingOrders, setLoadingOrders] = useState(false);
@@ -191,7 +196,7 @@ export default function App() {
       if (cancelled) return;
       setLoadingOrders(false);
       if (!result.ok) {
-        alert(`Não foi possível carregar as O.S. do banco.\n\n${result.error}`);
+        notifyError(`Não foi possível carregar as O.S. do banco.\n\n${result.error}`);
         return;
       }
       setOrders(prepareHistoricalOrders(normalizeOrders(result.value)));
@@ -201,11 +206,13 @@ export default function App() {
     };
   }, [desktop, hydrating, sessionId]);
 
+  useEffect(() => setMenuOpen(false), [view, selected]);
+
   if (hydrating)
     return (
       <div style={{ padding: 32, fontFamily: 'system-ui' }}>
         <h2>S.O.S</h2>
-        <p>Carregando banco de dados do HD externo...</p>
+        <p>Carregando banco de dados do HD externo…</p>
       </div>
     );
   if (!session)
@@ -232,7 +239,7 @@ export default function App() {
 
   /** Mostra o motivo real da falha devolvido pelo banco (sessão, permissão, HD etc.). */
   const failed = (message: string, result: DesktopResult<unknown>) => {
-    if (!result.ok) alert(`${message}\n\nMotivo: ${result.error}`);
+    if (!result.ok) notifyError(`${message}\n\nMotivo: ${result.error}`);
     return false;
   };
 
@@ -256,7 +263,7 @@ export default function App() {
         }
       }
     } else if (!saveOrders(next)) {
-      alert(
+      notifyError(
         'Não foi possível salvar a alteração. O armazenamento deste navegador pode estar cheio.'
       );
       return false;
@@ -274,7 +281,7 @@ export default function App() {
       }
       saveCatalogs(next);
     } else if (!saveCatalogs(next)) {
-      alert('Não foi possível salvar o cadastro.');
+      notifyError('Não foi possível salvar o cadastro.');
       return;
     }
     setCatalogs(next);
@@ -288,7 +295,7 @@ export default function App() {
       }
       saveUsers(next);
     } else if (!saveUsers(next)) {
-      alert('Não foi possível salvar a alteração de usuário.');
+      notifyError('Não foi possível salvar a alteração de usuário.');
       return;
     }
     setUsers(loadUsers());
@@ -306,7 +313,7 @@ export default function App() {
       if (!saved.ok) return failed('A importação dos cadastros não foi concluída.', saved);
     }
     if ((!desktop && !saveOrders(nextOrders)) || !saveCatalogs(nextCatalogs)) {
-      alert('Não foi possível atualizar o armazenamento local de apoio.');
+      notifyError('Não foi possível atualizar o armazenamento local de apoio.');
       return false;
     }
     setOrders(nextOrders);
@@ -346,7 +353,7 @@ export default function App() {
       const replaced = await replaceDesktopOrders(merged);
       if (!replaced.ok) return failed('A planilha não pôde ser gravada no banco.', replaced);
     } else if (!saveOrders(merged)) {
-      alert('Não foi possível atualizar o armazenamento local de apoio.');
+      notifyError('Não foi possível atualizar o armazenamento local de apoio.');
       return false;
     }
     setOrders(merged);
@@ -356,17 +363,17 @@ export default function App() {
 
   const updateOrder = async (os: WorkOrder): Promise<boolean> => {
     if (!canSeeAll && orderScope(os) !== sessionScope) {
-      alert('Você não tem acesso a esta O.S.');
+      notifyError('Você não tem acesso a esta O.S.');
       return false;
     }
     if (!Number.isInteger(os.number) || os.number <= 0) {
-      alert('Informe um número de O.S. válido.');
+      notifyError('Informe um número de O.S. válido.');
       return false;
     }
     const before = orders.find((x) => x.id === os.id);
     const ruleError = statusChangeError(before, os, isAdmin);
     if (ruleError) {
-      alert(ruleError);
+      notifyError(ruleError);
       return false;
     }
     const secured =
@@ -391,15 +398,15 @@ export default function App() {
     const targets = orders.filter((o) => requested.has(o.id) && allowed.has(o.id) && !o.archived);
     const skipped = orders.filter((o) => requested.has(o.id) && reopenBlocked(o));
     if (skipped.length)
-      alert(
+      notifyError(
         `${skipped.length} O.S. concluída(s) ou cancelada(s) ficaram de fora: somente o Admin pode reabri-las (${skipped.map((o) => o.number).join(', ')}).`
       );
     if (!targets.length) {
-      alert('Nenhuma O.S. ativa válida foi encontrada para atualização.');
+      notifyError('Nenhuma O.S. ativa válida foi encontrada para atualização.');
       return false;
     }
     if (status === 'PARALISADA' && !pauseReason?.trim()) {
-      alert('Informe o motivo da paralisação.');
+      notifyError('Informe o motivo da paralisação.');
       return false;
     }
     return persistOrderChange((previous) =>
@@ -430,7 +437,7 @@ export default function App() {
     );
     const targets = orders.filter((o) => requested.has(o.id) && allowed.has(o.id));
     if (!targets.length) {
-      alert('Nenhuma O.S. ativa em atraso foi encontrada para registrar a cobrança.');
+      notifyError('Nenhuma O.S. ativa em atraso foi encontrada para registrar a cobrança.');
       return false;
     }
     return persistOrderChange((previous) =>
@@ -452,7 +459,7 @@ export default function App() {
   };
   const saveForm = async (os: WorkOrder) => {
     if (!Number.isInteger(os.number) || os.number <= 0) {
-      alert('Informe um número de O.S. válido.');
+      notifyError('Informe um número de O.S. válido.');
       return;
     }
     const secured =
@@ -464,7 +471,7 @@ export default function App() {
     const before = orders.find((x) => x.id === secured.id);
     const ruleError = statusChangeError(before, secured, isAdmin);
     if (ruleError) {
-      alert(ruleError);
+      notifyError(ruleError);
       return;
     }
     const duplicate = duplicateWarning(secured, orders);
@@ -483,7 +490,7 @@ export default function App() {
     }
   };
   const remove = async (id: number) => {
-    if (!isAdmin) return alert('Somente Admin pode excluir uma O.S.');
+    if (!isAdmin) return notifyError('Somente Admin pode excluir uma O.S.');
     const saved = await persistOrderChange((previous) => previous.filter((o) => o.id !== id));
     if (saved) goDashboard();
   };
@@ -495,7 +502,7 @@ export default function App() {
   const openOrder = (id: number) => {
     const allowed = accessibleOrders.some((o) => o.id === id);
     if (!allowed) {
-      alert('Você não tem acesso a esta O.S.');
+      notifyError('Você não tem acesso a esta O.S.');
       return;
     }
     setSelected(id);
@@ -520,12 +527,22 @@ export default function App() {
         </div>
       </header>
       <div className="app-shell">
-        <aside className="sidebar">
+        <aside className={`sidebar${menuOpen ? ' is-open' : ''}`}>
           <div className="side-heading">
             <strong>S.O.S</strong>
             <span>Gestão de obras e manutenções</span>
           </div>
-          <nav>
+          <button
+            type="button"
+            className="menu-toggle"
+            aria-expanded={menuOpen}
+            aria-controls="main-nav"
+            onClick={() => setMenuOpen((open) => !open)}
+          >
+            {menuOpen ? <X size={18} aria-hidden="true" /> : <Menu size={18} aria-hidden="true" />}
+            {menuOpen ? 'Fechar menu' : 'Menu'}
+          </button>
+          <nav id="main-nav" aria-label="Menu principal">
             <button
               className={view === 'dashboard' && !selected ? 'active' : ''}
               onClick={goDashboard}
@@ -651,11 +668,11 @@ export default function App() {
           </button>
         </aside>
         <main className="main">
-          {loadingOrders && <p className="hint">Carregando O.S. do banco de dados...</p>}
+          {loadingOrders && <p className="hint">Carregando O.S. do banco de dados…</p>}
           {view === 'works' ? (
             <Works isAdmin={isAdmin} />
           ) : view === 'import' && isAdmin ? (
-            <Suspense fallback={<p className="hint">Carregando...</p>}>
+            <Suspense fallback={<p className="hint">Carregando…</p>}>
               <ImportSpreadsheet orders={orders} onImport={importSpreadsheetOrders} />
             </Suspense>
           ) : view === 'backup' && isAdmin ? (

@@ -1,5 +1,6 @@
 // Textos prontos para copiar e enviar (WhatsApp, e-mail) sobre uma O.S.
 import { WorkOrder } from '../types';
+import { statusLabel } from './labels';
 
 export type MessageKind = 'ATRASO' | 'PREVISAO' | 'ANDAMENTO' | 'MATERIAL' | 'FOTOS' | 'CONCLUSAO';
 export const MESSAGE_LABELS: Record<MessageKind, string> = {
@@ -17,7 +18,7 @@ export const formatDate = (date: string) =>
 
 /** Resumo curto da O.S. para compartilhar. */
 export function orderSummary(os: WorkOrder) {
-  return `O.S. ${os.number} — ${os.secretaria} / ${os.unidade}\nServiço: ${os.description}\nEquipe: ${os.team}\nStatus: ${os.status.replaceAll('_', ' ')}\nProgresso: ${os.progress}%\nPrazo: ${formatDate(os.deadline)}\nMateriais: ${os.materialsSummary || 'Não informado'}`;
+  return `O.S. ${os.number} — ${os.secretaria} / ${os.unidade}\nServiço: ${os.description}\nEquipe: ${os.team}\nStatus: ${statusLabel(os.status)}\nProgresso: ${os.progress}%\nPrazo: ${formatDate(os.deadline)}\nMateriais: ${os.materialsSummary || 'Não informado'}`;
 }
 
 /** Mensagem pronta para o tipo de cobrança/solicitação escolhido. */
@@ -31,7 +32,7 @@ export function buildOrderMessage(os: WorkOrder, kind: MessageKind) {
   if (kind === 'PREVISAO')
     return `Solicitação de previsão de atendimento\n\nOlá. Solicitamos uma previsão de atendimento referente à ${base}.\n\nFavor informar a data prevista para início/execução do serviço.\n\nDepartamento de Engenharia`;
   if (kind === 'ANDAMENTO')
-    return `Solicitação de atualização de andamento\n\nOlá. Solicitamos atualização referente à ${base}.\nStatus atual: ${os.status.replaceAll('_', ' ')}\nProgresso registrado: ${os.progress}%\n\nFavor informar o que já foi executado, o que ainda falta e a previsão para conclusão.\n\nDepartamento de Engenharia`;
+    return `Solicitação de atualização de andamento\n\nOlá. Solicitamos atualização referente à ${base}.\nStatus atual: ${statusLabel(os.status)}\nProgresso registrado: ${os.progress}%\n\nFavor informar o que já foi executado, o que ainda falta e a previsão para conclusão.\n\nDepartamento de Engenharia`;
   if (kind === 'MATERIAL')
     return `Cobrança de material pendente\n\nOlá. Solicitamos atualização referente à ${base}.\nMateriais registrados: ${os.materialsSummary || 'não informados'}\n\nFavor informar a situação do material pendente e a previsão para continuidade do serviço.\n\nDepartamento de Engenharia`;
   if (kind === 'FOTOS')

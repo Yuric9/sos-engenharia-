@@ -1,6 +1,7 @@
 import { FormEvent, useState } from 'react';
 import { Plus, Power, Trash2, X } from 'lucide-react';
 import { AppUser, UserRole, UserScope, applyPassword } from '../lib/auth';
+import { notifyError } from '../lib/notify';
 
 const SCOPE_LABELS: Record<UserScope, string> = {
   EXECUTIVO: 'Executivo',
@@ -126,14 +127,14 @@ export default function Usuarios({
 
   const toggle = (u: AppUser) => {
     if (u.active && u.role === 'ADMIN' && activeAdminCount <= 1) {
-      alert('Não é possível inativar o último Admin ativo.');
+      notifyError('Não é possível inativar o último Admin ativo.');
       return;
     }
     onChange(users.map((x) => (x.id === u.id ? { ...x, active: !x.active } : x)));
   };
   const remove = (u: AppUser) => {
     if (activeAdminCount <= 1 && u.role === 'ADMIN' && u.active)
-      return alert('Não é possível excluir o último Admin ativo.');
+      return notifyError('Não é possível excluir o último Admin ativo.');
     if (confirm(`Excluir usuário ${u.name}?`)) onChange(users.filter((x) => x.id !== u.id));
   };
 
@@ -194,10 +195,14 @@ export default function Usuarios({
                 </select>
               </label>
             )}
-            {error && <p className="login-error">{error}</p>}
+            {error && (
+              <p className="login-error" role="alert">
+                {error}
+              </p>
+            )}
             <div>
               <button className="primary" type="submit" disabled={submitting}>
-                {submitting ? 'Salvando...' : 'Salvar usuário'}
+                {submitting ? 'Salvando…' : 'Salvar usuário'}
               </button>
             </div>
           </form>

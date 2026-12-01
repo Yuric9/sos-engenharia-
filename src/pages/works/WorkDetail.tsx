@@ -32,6 +32,7 @@ import {
 } from './model';
 import MeasurementForm from './MeasurementForm';
 import UpdateForm from './UpdateForm';
+import { notifyError } from '../../lib/notify';
 
 export default function WorkDetail({
   work,
@@ -58,7 +59,7 @@ export default function WorkDetail({
     if (!file) return;
     const max = isDesktopMode() ? 10 * 1024 * 1024 : 2 * 1024 * 1024;
     if (file.size > max) {
-      alert(`Arquivo acima do limite de ${isDesktopMode() ? '10 MB' : '2 MB'}.`);
+      notifyError(`Arquivo acima do limite de ${isDesktopMode() ? '10 MB' : '2 MB'}.`);
       return;
     }
     try {
@@ -75,7 +76,7 @@ export default function WorkDetail({
           base64
         );
         if (!saved.ok) {
-          alert(`Não foi possível salvar o arquivo.\n\nMotivo: ${saved.error}`);
+          notifyError(`Não foi possível salvar o arquivo.\n\nMotivo: ${saved.error}`);
           return;
         }
         storedPath = saved.value;
@@ -92,7 +93,7 @@ export default function WorkDetail({
       };
       onSave({ ...work, documents: [...work.documents, doc], updatedAt: new Date().toISOString() });
     } catch {
-      alert('Não foi possível anexar o arquivo.');
+      notifyError('Não foi possível anexar o arquivo.');
     } finally {
       if (fileRef.current) fileRef.current.value = '';
     }
@@ -101,17 +102,19 @@ export default function WorkDetail({
     if (isDesktopMode() && doc.storedPath) {
       const opened = await openDesktopAttachment(doc.storedPath);
       if (!opened.ok)
-        alert(`Não foi possível abrir o arquivo no programa padrão.\n\nMotivo: ${opened.error}`);
+        notifyError(
+          `Não foi possível abrir o arquivo no programa padrão.\n\nMotivo: ${opened.error}`
+        );
       return;
     }
     let src = doc.dataUrl || '';
     if (!src && doc.storedPath) src = (await readDesktopAttachment(doc.storedPath, doc.type)) || '';
     if (!src) {
-      alert('Arquivo não encontrado.');
+      notifyError('Arquivo não encontrado.');
       return;
     }
     const win = window.open(src, '_blank');
-    if (!win) alert('Não foi possível abrir o arquivo nesta versão.');
+    if (!win) notifyError('Não foi possível abrir o arquivo nesta versão.');
   };
   const removeDocument = async (doc: WorkDocument) => {
     if (!isAdmin) return;
@@ -125,7 +128,7 @@ export default function WorkDetail({
     if (!saved || !doc.storedPath) return;
     const removed = await deleteDesktopAttachment(doc.storedPath);
     if (!removed.ok)
-      alert(
+      notifyError(
         `O arquivo foi retirado da obra, mas não pôde ser apagado do disco.\n\nMotivo: ${removed.error}`
       );
   };
@@ -143,8 +146,8 @@ export default function WorkDetail({
     <>
       <header className="topbar">
         <div className="title-row">
-          <button className="icon-btn" onClick={onBack}>
-            <ArrowLeft size={20} />
+          <button className="icon-btn" onClick={onBack} aria-label="Voltar">
+            <ArrowLeft size={20} aria-hidden="true" />
           </button>
           <div>
             <h1>{work.name}</h1>
@@ -270,6 +273,7 @@ export default function WorkDetail({
                         <button
                           className="icon-btn"
                           title="Excluir medição"
+                          aria-label={`Excluir medição ${m.number}`}
                           onClick={() => removeMeasurement(m.id)}
                         >
                           <Trash2 size={16} />
@@ -305,7 +309,11 @@ export default function WorkDetail({
           </div>
           {isAdmin && (
             <div style={{ display: 'flex', gap: 8, alignItems: 'center' }}>
-              <select value={docKind} onChange={(e) => setDocKind(e.target.value as DocumentKind)}>
+              <select
+                aria-label="Tipo do documento"
+                value={docKind}
+                onChange={(e) => setDocKind(e.target.value as DocumentKind)}
+              >
                 {Object.entries(DOC_LABELS).map(([v, l]) => (
                   <option key={v} value={v}>
                     {l}

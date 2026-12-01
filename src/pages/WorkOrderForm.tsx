@@ -3,6 +3,8 @@ import { ArrowLeft, FileText, Paperclip, Save } from 'lucide-react';
 import { Attachment, WorkOrder } from '../types';
 import { Catalogs } from '../lib/catalogs';
 import { isDesktopMode, saveDesktopAttachment } from '../lib/nativeDb';
+import { notifyError, notifySuccess } from '../lib/notify';
+import { PRIORITY_LABELS, STATUS_LABELS } from '../lib/labels';
 
 const DESKTOP_MAX_BYTES = 10 * 1024 * 1024;
 const WEB_MAX_BYTES = 900000;
@@ -175,12 +177,12 @@ export default function WorkOrderForm({
   };
   const addPdfAttachment = async (file: File, category: 'OFICIO' | 'MATERIAL') => {
     if (file.type !== 'application/pdf' && !file.name.toLowerCase().endsWith('.pdf')) {
-      alert('Selecione um arquivo PDF.');
+      notifyError('Selecione um arquivo PDF.');
       return false;
     }
     const max = isDesktopMode() ? DESKTOP_MAX_BYTES : WEB_MAX_BYTES;
     if (file.size > max) {
-      alert(`O PDF excede o limite de ${isDesktopMode() ? '10 MB' : '900 KB'}.`);
+      notifyError(`O PDF excede o limite de ${isDesktopMode() ? '10 MB' : '900 KB'}.`);
       return false;
     }
     const attachment: Attachment = {
@@ -208,7 +210,7 @@ export default function WorkOrderForm({
       }
       const comma = item.dataUrl.indexOf(',');
       if (comma < 0) {
-        alert(`O anexo ${item.name} está inválido.`);
+        notifyError(`O anexo ${item.name} está inválido.`);
         return null;
       }
       const saved = await saveDesktopAttachment(
@@ -219,7 +221,7 @@ export default function WorkOrderForm({
         item.dataUrl.slice(comma + 1)
       );
       if (!saved.ok) {
-        alert(
+        notifyError(
           `Não foi possível gravar o anexo ${item.name}. A O.S. não foi salva.\n\nMotivo: ${saved.error}`
         );
         return null;
@@ -295,13 +297,13 @@ export default function WorkOrderForm({
         priority: 'Prioridade',
         estimatedAmount: 'Tempo previsto',
       };
-      alert(
+      notifyError(
         missingAfterRead.length
           ? `PDF lido. Alguns campos obrigatórios ainda precisam ser conferidos/preenchidos: ${missingAfterRead.map((k) => labels[k]).join(', ')}. Os demais campos são opcionais.`
           : `PDF lido. Data da O.S.: ${new Date(`${patch.openedAt}T12:00:00`).toLocaleDateString('pt-BR')}. Confira os campos obrigatórios antes de salvar.`
       );
     } catch (err) {
-      alert(
+      notifyError(
         `Não foi possível ler automaticamente este PDF. O arquivo não foi usado para preencher os campos. ${err instanceof Error ? err.message : ''}`
       );
     } finally {
@@ -312,9 +314,10 @@ export default function WorkOrderForm({
   const attachMaterialPdf = async (file: File | null) => {
     if (!file) return;
     try {
-      if (await addPdfAttachment(file, 'MATERIAL')) alert('Lista de materiais anexada à O.S.');
+      if (await addPdfAttachment(file, 'MATERIAL'))
+        notifySuccess('Lista de materiais anexada à O.S.');
     } catch {
-      alert('Não foi possível anexar a lista de materiais.');
+      notifyError('Não foi possível anexar a lista de materiais.');
     } finally {
       if (materialPdfRef.current) materialPdfRef.current.value = '';
     }
@@ -335,7 +338,7 @@ export default function WorkOrderForm({
     if (f.status === 'PARALISADA' && initial?.status !== 'PARALISADA' && !f.pauseReason?.trim())
       missing.push('Motivo da paralisação');
     if (missing.length) {
-      alert(`Ainda falta preencher: ${missing.join(', ')}.`);
+      notifyError(`Ainda falta preencher: ${missing.join(', ')}.`);
       return;
     }
     setSaving(true);
@@ -357,8 +360,8 @@ export default function WorkOrderForm({
     <>
       <header className="topbar">
         <div className="title-row">
-          <button className="icon-btn" onClick={onCancel}>
-            <ArrowLeft size={20} />
+          <button className="icon-btn" onClick={onCancel} aria-label="Voltar">
+            <ArrowLeft size={20} aria-hidden="true" />
           </button>
           <div>
             <h1>{initial ? `Editar O.S. ${initial.number}` : 'Nova O.S.'}</h1>
@@ -384,7 +387,7 @@ export default function WorkOrderForm({
               onClick={() => osPdfRef.current?.click()}
             >
               <FileText size={15} />
-              {readingPdf ? ' Lendo PDF...' : ' Carregar PDF da O.S.'}
+              {readingPdf ? ' Lendo PDF…' : ' Carregar PDF da O.S.'}
             </button>
             <input
               ref={osPdfRef}
@@ -460,7 +463,7 @@ export default function WorkOrderForm({
               style={inputStyle}
               value={f.serviceType}
               onChange={(e) => set('serviceType', e.target.value)}
-              placeholder="Elétrica, Hidráulica, Pintura..."
+              placeholder="Elétrica, Hidráulica, Pintura…"
             />
           </label>
           <label>
@@ -514,10 +517,11 @@ export default function WorkOrderForm({
               value={f.priority}
               onChange={(e) => set('priority', e.target.value)}
             >
-              <option>BAIXA</option>
-              <option>MEDIA</option>
-              <option>ALTA</option>
-              <option>URGENTE</option>
+              {Object.entries(PRIORITY_LABELS).map(([value, label]) => (
+                <option key={value} value={value}>
+                  {label}
+                </option>
+              ))}
             </select>
           </label>
           <label>
@@ -598,16 +602,10 @@ export default function WorkOrderForm({
                 title={statusLocked ? 'Somente o Admin pode reabrir esta O.S.' : undefined}
                 onChange={(e) => set('status', e.target.value)}
               >
-                {[
-                  'ABERTA',
-                  'EM_ANDAMENTO',
-                  'PARALISADA',
-                  'AGUARDANDO_MATERIAL',
-                  'ATENDIDA',
-                  'CONCLUIDA',
-                  'CANCELADA',
-                ].map((x) => (
-                  <option key={x}>{x}</option>
+                {Object.entries(STATUS_LABELS).map(([value, label]) => (
+                  <option key={value} value={value}>
+                    {label}
+                  </option>
                 ))}
               </select>
             </label>
@@ -647,7 +645,7 @@ export default function WorkOrderForm({
           </button>
           <button className="primary" type="submit" disabled={saving || readingPdf}>
             <Save size={18} />
-            {saving ? 'Salvando...' : 'Salvar O.S.'}
+            {saving ? 'Salvando…' : 'Salvar O.S.'}
           </button>
         </div>
       </form>

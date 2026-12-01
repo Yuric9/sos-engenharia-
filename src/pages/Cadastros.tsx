@@ -1,6 +1,7 @@
 import { useState } from 'react';
 import { Pencil, Plus, Power, Trash2 } from 'lucide-react';
 import { Catalogs, CatalogKind, CatalogItem } from '../lib/catalogs';
+import { notifyError } from '../lib/notify';
 const labels: Record<CatalogKind, string> = {
   secretarias: 'Secretarias / Órgãos',
   unidades: 'Unidades / Departamentos',
@@ -20,7 +21,8 @@ export default function Cadastros({
   const [kind, setKind] = useState<CatalogKind>('secretarias');
   const items = catalogs[kind];
   const add = () => {
-    if (kind === 'equipes' && !isAdmin) return alert('Somente Admin pode cadastrar nova empresa.');
+    if (kind === 'equipes' && !isAdmin)
+      return notifyError('Somente Admin pode cadastrar nova empresa.');
     const name = prompt(
       kind === 'equipes' ? 'Nome da empresa / mão de obra' : `Nome - ${labels[kind]}`
     );
@@ -70,7 +72,7 @@ export default function Cadastros({
       [kind]: items.map((x) => (x.id === it.id ? { ...x, active: !x.active } : x)),
     });
   const remove = (it: CatalogItem) => {
-    if (!isAdmin) return alert('Somente Admin pode excluir cadastros.');
+    if (!isAdmin) return notifyError('Somente Admin pode excluir cadastros.');
     if (confirm(`Excluir definitivamente ${it.name}?`))
       onChange({ ...catalogs, [kind]: items.filter((x) => x.id !== it.id) });
   };
@@ -88,7 +90,12 @@ export default function Cadastros({
       </header>
       <div className="filters">
         {(Object.keys(labels) as CatalogKind[]).map((k) => (
-          <button key={k} className={kind === k ? 'selected' : ''} onClick={() => setKind(k)}>
+          <button
+            key={k}
+            className={kind === k ? 'selected' : ''}
+            aria-pressed={kind === k}
+            onClick={() => setKind(k)}
+          >
             {labels[k]}
           </button>
         ))}

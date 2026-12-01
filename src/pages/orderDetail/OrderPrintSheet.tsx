@@ -1,5 +1,6 @@
 import { formatDate } from '../../lib/orderMessages';
 import { WorkOrder } from '../../types';
+import { estimateLabel, priorityLabel, statusLabel } from '../../lib/labels';
 
 /** Folha da O.S. usada só na impressão (fica escondida na tela). */
 export default function OrderPrintSheet({ os }: { os: WorkOrder }) {
@@ -13,7 +14,7 @@ export default function OrderPrintSheet({ os }: { os: WorkOrder }) {
         <b>O.S. {os.number}</b>
       </div>
       <div className="print-os-status">
-        <span>{os.status.replaceAll('_', ' ')}</span>
+        <span>{statusLabel(os.status)}</span>
         <strong>{os.serviceType}</strong>
         <em>{os.progress}% concluído</em>
       </div>
@@ -28,7 +29,7 @@ export default function OrderPrintSheet({ os }: { os: WorkOrder }) {
         </div>
         <div>
           <label>Prioridade</label>
-          <b>{os.priority}</b>
+          <b>{priorityLabel(os.priority)}</b>
         </div>
         <div>
           <label>Secretaria</label>
@@ -52,9 +53,7 @@ export default function OrderPrintSheet({ os }: { os: WorkOrder }) {
         </div>
         <div>
           <label>Tempo previsto</label>
-          <b>
-            {os.estimatedAmount} {os.estimatedUnit.toLowerCase()}
-          </b>
+          <b>{estimateLabel(os)}</b>
         </div>
       </div>
       <div className="print-os-block">

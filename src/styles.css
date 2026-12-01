@@ -307,6 +307,11 @@ body {
   width: 100%;
   font: inherit;
 }
+/* O campo não tem contorno próprio: o foco aparece na caixa inteira. */
+.search:focus-within {
+  border-color: #059669;
+  box-shadow: 0 0 0 3px rgba(16, 185, 129, 0.18);
+}
 .filters {
   display: flex;
   gap: 7px;
@@ -940,7 +945,12 @@ textarea {
   font-weight: 600;
   line-height: 1;
   cursor: pointer;
-  transition: all 0.2s ease;
+  transition:
+    background-color 0.2s ease,
+    border-color 0.2s ease,
+    color 0.2s ease,
+    box-shadow 0.2s ease,
+    transform 0.2s ease;
   outline: none;
 }
 .ui-btn:focus-visible,
@@ -1013,7 +1023,11 @@ textarea {
   font-weight: 600;
   white-space: nowrap;
   cursor: pointer;
-  transition: all 0.2s ease;
+  transition:
+    background-color 0.2s ease,
+    border-color 0.2s ease,
+    color 0.2s ease,
+    box-shadow 0.2s ease;
 }
 .ui-tab:hover {
   color: #0f172a;
@@ -1035,7 +1049,11 @@ textarea {
   font-size: 12px;
   font-weight: 600;
   cursor: pointer;
-  transition: all 0.2s ease;
+  transition:
+    background-color 0.2s ease,
+    border-color 0.2s ease,
+    color 0.2s ease,
+    box-shadow 0.2s ease;
 }
 .ui-filter-pill:hover {
   background: #f1f5f9;
@@ -1101,7 +1119,9 @@ textarea {
   border-radius: 8px;
   background: #fff;
   color: #64748b;
-  transition: all 0.2s ease;
+  transition:
+    border-color 0.2s ease,
+    box-shadow 0.2s ease;
 }
 .ui-search:focus-within {
   border-color: #059669;
@@ -1128,7 +1148,12 @@ textarea {
 .actions button,
 .panel-title button,
 .icon-btn {
-  transition: all 0.2s ease;
+  transition:
+    background-color 0.2s ease,
+    border-color 0.2s ease,
+    color 0.2s ease,
+    box-shadow 0.2s ease,
+    transform 0.2s ease;
 }
 .primary {
   border-radius: 8px;
@@ -1150,7 +1175,12 @@ textarea {
   border-color: #e2e8f0;
   background: #f8fafc;
   color: #475569;
-  transition: all 0.2s ease;
+  transition:
+    background-color 0.2s ease,
+    border-color 0.2s ease,
+    color 0.2s ease,
+    box-shadow 0.2s ease,
+    transform 0.2s ease;
 }
 .filters button:hover {
   background: #f1f5f9;
@@ -1216,5 +1246,153 @@ textarea:focus-visible {
   }
   .ui-search {
     width: 100%;
+  }
+}
+
+/* ==== Acessibilidade e componentes da revisão de interface ==== */
+
+/* Quem pede menos movimento no sistema operacional não vê animações. */
+@media (prefers-reduced-motion: reduce) {
+  *,
+  *::before,
+  *::after {
+    transition-duration: 0.01ms !important;
+    animation-duration: 0.01ms !important;
+    animation-iteration-count: 1 !important;
+    scroll-behavior: auto !important;
+  }
+}
+
+/* Número da O.S. na tabela: botão que abre a ficha (funciona com Tab + Enter). */
+.row-open {
+  background: none;
+  border: 0;
+  padding: 0;
+  margin: 0;
+  font: inherit;
+  color: inherit;
+  text-align: left;
+  cursor: pointer;
+  border-radius: 4px;
+}
+.row-open:hover b {
+  text-decoration: underline;
+}
+.row-open:focus-visible {
+  outline: 3px solid #059669;
+  outline-offset: 2px;
+}
+tbody tr:focus-within {
+  background: #eef7f1;
+}
+
+/* Paginação das tabelas grandes. */
+.show-more {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+  padding: 14px 18px;
+  border-top: 1px solid #e3ece6;
+  color: #475569;
+  font-variant-numeric: tabular-nums;
+}
+
+/* Avisos (substituem os alert()). */
+.toaster {
+  position: fixed;
+  right: 20px;
+  bottom: 20px;
+  z-index: 2000;
+  display: grid;
+  gap: 10px;
+  width: min(420px, calc(100vw - 32px));
+}
+.toast {
+  display: grid;
+  grid-template-columns: auto 1fr auto;
+  gap: 10px;
+  align-items: start;
+  padding: 12px 14px;
+  border-radius: 12px;
+  border: 1px solid #cddbd1;
+  border-left-width: 5px;
+  background: #fff;
+  color: #0f172a;
+  box-shadow: 0 12px 32px rgba(7, 28, 18, 0.18);
+}
+.toast p {
+  margin: 0;
+  white-space: pre-line;
+  overflow-wrap: anywhere;
+}
+.toast button {
+  background: none;
+  border: 0;
+  padding: 2px;
+  cursor: pointer;
+  color: #475569;
+  border-radius: 6px;
+}
+.toast button:focus-visible {
+  outline: 2px solid #059669;
+}
+.toast--info {
+  border-left-color: #2563eb;
+}
+.toast--success {
+  border-left-color: #059669;
+}
+.toast--success svg:first-child {
+  color: #059669;
+}
+.toast--error {
+  border-left-color: #b91c1c;
+}
+.toast--error svg:first-child {
+  color: #b91c1c;
+}
+
+/* Menu recolhível no celular. Seletor `.sidebar > .menu-toggle` vence `.sidebar button`. */
+.sidebar > .menu-toggle {
+  display: none;
+}
+@media (max-width: 760px) {
+  .sidebar > .menu-toggle {
+    display: inline-flex;
+    width: auto;
+    align-items: center;
+    gap: 8px;
+    margin: 4px 12px 12px;
+    padding: 8px 12px;
+    border-radius: 9px;
+    border: 1px solid rgba(255, 255, 255, 0.35);
+    background: transparent;
+    color: #fff;
+    font: inherit;
+    font-weight: 700;
+    cursor: pointer;
+  }
+  .menu-toggle:focus-visible {
+    outline: 3px solid #f3c520;
+    outline-offset: 2px;
+  }
+  .sidebar:not(.is-open) nav,
+  .sidebar:not(.is-open) .logout {
+    display: none;
+  }
+}
+
+/* Atualização em lote: três colunas no desktop, uma embaixo da outra no celular. */
+.bulk-grid {
+  display: grid;
+  grid-template-columns: minmax(260px, 1fr) 240px auto;
+  gap: 12px;
+  align-items: end;
+  padding: 0 18px 14px;
+}
+@media (max-width: 760px) {
+  .bulk-grid {
+    grid-template-columns: 1fr;
   }
 }

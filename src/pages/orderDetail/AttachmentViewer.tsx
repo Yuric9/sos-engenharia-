@@ -1,4 +1,5 @@
 import { ChevronLeft, ChevronRight, FileText, X } from 'lucide-react';
+import { useDialog } from '../../components/useDialog';
 import { fileKind, fileSize, ViewerState } from './attachmentFiles';
 
 /** Janela que mostra imagem ou PDF do anexo, com navegação entre as imagens. */
@@ -13,12 +14,24 @@ export default function AttachmentViewer({
   onClose: () => void;
   onNavigate: (step: number) => void;
 }) {
+  const ref = useDialog<HTMLDivElement>(onClose);
   return (
-    <div className="attachment-viewer" role="dialog" aria-modal="true" onClick={() => onClose()}>
-      <div className="attachment-viewer-card" onClick={(e) => e.stopPropagation()}>
+    <div
+      className="attachment-viewer"
+      role="dialog"
+      aria-modal="true"
+      aria-labelledby="attachment-viewer-title"
+      onClick={() => onClose()}
+    >
+      <div
+        ref={ref}
+        tabIndex={-1}
+        className="attachment-viewer-card"
+        onClick={(e) => e.stopPropagation()}
+      >
         <div className="attachment-viewer-head">
           <div>
-            <strong>{viewer.attachment.name}</strong>
+            <strong id="attachment-viewer-title">{viewer.attachment.name}</strong>
             <span>
               {fileKind(viewer.attachment)} • {fileSize(viewer.attachment)}
               {viewer.imageIndex !== undefined
@@ -26,7 +39,13 @@ export default function AttachmentViewer({
                 : ''}
             </span>
           </div>
-          <button className="icon-btn" type="button" title="Fechar" onClick={() => onClose()}>
+          <button
+            className="icon-btn"
+            type="button"
+            title="Fechar"
+            aria-label="Fechar"
+            onClick={() => onClose()}
+          >
             <X size={20} />
           </button>
         </div>
@@ -38,6 +57,7 @@ export default function AttachmentViewer({
                 <>
                   <button
                     className="viewer-nav viewer-prev"
+                    aria-label="Imagem anterior"
                     type="button"
                     onClick={() => onNavigate(-1)}
                   >
@@ -45,6 +65,7 @@ export default function AttachmentViewer({
                   </button>
                   <button
                     className="viewer-nav viewer-next"
+                    aria-label="Próxima imagem"
                     type="button"
                     onClick={() => onNavigate(1)}
                   >

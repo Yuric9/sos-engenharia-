@@ -1,6 +1,7 @@
 import { FormEvent, useState } from 'react';
 import { Save } from 'lucide-react';
 import { MeasurementStatus, Measurement, today } from './model';
+import { notifyError } from '../../lib/notify';
 
 export default function MeasurementForm({
   nextNumber,
@@ -24,7 +25,7 @@ export default function MeasurementForm({
   const submit = (e: FormEvent) => {
     e.preventDefault();
     if (m.number <= 0 || m.value <= 0) {
-      alert('Informe número e valor válidos para a medição.');
+      notifyError('Informe número e valor válidos para a medição.');
       return;
     }
     onSave(m);

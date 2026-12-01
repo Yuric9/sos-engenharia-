@@ -1,6 +1,7 @@
 import { FormEvent, useState } from 'react';
 import { Save } from 'lucide-react';
 import { WorkUpdate, today } from './model';
+import { notifyError } from '../../lib/notify';
 
 export default function UpdateForm({
   currentProgress,
@@ -17,7 +18,7 @@ export default function UpdateForm({
   const submit = (e: FormEvent) => {
     e.preventDefault();
     if (!text.trim()) {
-      alert('Informe a descrição do andamento.');
+      notifyError('Informe a descrição do andamento.');
       return;
     }
     onSave({

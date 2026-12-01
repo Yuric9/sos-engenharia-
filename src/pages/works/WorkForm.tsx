@@ -1,6 +1,7 @@
 import { FormEvent, useState } from 'react';
 import { ArrowLeft, Save } from 'lucide-react';
 import { WorkStatus, WorkArea, WorkRecord, STATUS_LABELS, normalizeWork } from './model';
+import { notifyError } from '../../lib/notify';
 
 export default function WorkForm({
   initial,
@@ -20,7 +21,7 @@ export default function WorkForm({
     if (!f.company.trim()) missing.push('Empresa contratada');
     if (!f.object.trim()) missing.push('Objeto/descrição');
     if (missing.length) {
-      alert(`Ainda falta preencher: ${missing.join(', ')}.`);
+      notifyError(`Ainda falta preencher: ${missing.join(', ')}.`);
       return;
     }
     onSave({ ...f, updatedAt: new Date().toISOString() });
@@ -29,8 +30,8 @@ export default function WorkForm({
     <>
       <header className="topbar">
         <div className="title-row">
-          <button className="icon-btn" onClick={onCancel}>
-            <ArrowLeft size={20} />
+          <button className="icon-btn" onClick={onCancel} aria-label="Voltar">
+            <ArrowLeft size={20} aria-hidden="true" />
           </button>
           <div>
             <h1>{initial.name ? 'Editar obra' : 'Nova obra'}</h1>

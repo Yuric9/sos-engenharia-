@@ -11,7 +11,17 @@ import {
 } from 'lucide-react';
 import { WorkOrder } from '../types';
 import { orderScope } from '../lib/orderScope';
-import { Button, FilterPill, SearchInput, SegmentedTabs, StatusBadge } from '../components/ui';
+import {
+  Button,
+  FilterPill,
+  RowOpenButton,
+  SearchInput,
+  SegmentedTabs,
+  ShowMore,
+  StatusBadge,
+  useShowMore,
+} from '../components/ui';
+import { estimateLabel, priorityLabel, statusLabel } from '../lib/labels';
 
 type DashboardFilter =
   'TODAS' | 'ABERTA' | 'EM_ANDAMENTO' | 'PARALISADAS' | 'ATENDIDA' | 'ATRASADAS' | 'ARQUIVADAS';
@@ -153,6 +163,7 @@ export default function Dashboard({
         .sort((a, b) => b.number - a.number || b.openedAt.localeCompare(a.openedAt) || b.id - a.id),
     [currentYearOrders, q, filter, monthFilter]
   );
+  const page = useShowMore(visible);
   const months = Array.from(
     { length: 12 },
     (_, i) => operational.filter((o) => monthOf(o) === i).length
@@ -273,7 +284,7 @@ export default function Dashboard({
           <SearchInput
             value={q}
             onChange={(e) => setQ(e.target.value)}
-            placeholder="Número, origem, secretaria, unidade..."
+            placeholder="Número, origem, secretaria, unidade…"
             aria-label="Buscar ordens de serviço"
           />
         </div>
@@ -316,12 +327,14 @@ export default function Dashboard({
               </tr>
             </thead>
             <tbody>
-              {visible.map((os) => (
+              {page.shown.map((os) => (
                 <tr key={os.id} onClick={() => onOpen(os.id)}>
                   <td>
-                    <b>
-                      #{os.number}/{yearOf(os)}
-                    </b>
+                    <RowOpenButton label={`Abrir O.S. ${os.number}`} onOpen={() => onOpen(os.id)}>
+                      <b>
+                        #{os.number}/{yearOf(os)}
+                      </b>
+                    </RowOpenButton>
                     {os.officeDocument && (
                       <span className="sub">
                         <Paperclip size={12} />
@@ -340,18 +353,18 @@ export default function Dashboard({
                     <span className="sub clamp">{os.description}</span>
                   </td>
                   <td>
-                    <StatusBadge tone={priorityTone(os.priority)}>{os.priority}</StatusBadge>
+                    <StatusBadge tone={priorityTone(os.priority)}>
+                      {priorityLabel(os.priority)}
+                    </StatusBadge>
                   </td>
                   <td>{os.team}</td>
                   <td>
                     <b>{new Date(os.deadline + 'T12:00:00').toLocaleDateString('pt-BR')}</b>
-                    <span className="sub">
-                      {os.estimatedAmount} {os.estimatedUnit.toLowerCase()}
-                    </span>
+                    <span className="sub">{estimateLabel(os)}</span>
                   </td>
                   <td>
                     <StatusBadge tone={statusTone(os.status, os.overdueDays)}>
-                      {os.status.replaceAll('_', ' ')}
+                      {statusLabel(os.status)}
                     </StatusBadge>
                     {os.archived && <span className="sub">Arquivada</span>}
                     {!os.archived && os.overdueDays > 0 && (
@@ -372,6 +385,7 @@ export default function Dashboard({
               )}
             </tbody>
           </table>
+          <ShowMore total={page.total} hidden={page.hidden} onShowMore={page.showMore} />
         </div>
       </section>
     </>

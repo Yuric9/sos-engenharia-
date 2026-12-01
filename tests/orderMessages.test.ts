@@ -24,7 +24,7 @@ describe('orderMessages', () => {
   it('monta o resumo da O.S.', () => {
     const text = orderSummary(os);
     expect(text).toContain('O.S. 42 — Saúde / UBS Centro');
-    expect(text).toContain('Status: EM ANDAMENTO');
+    expect(text).toContain('Status: Em andamento');
     expect(text).toContain('Materiais: Não informado');
   });
 

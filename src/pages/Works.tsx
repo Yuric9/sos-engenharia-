@@ -30,6 +30,8 @@ import {
 } from './works/model';
 import WorkForm from './works/WorkForm';
 import WorkDetail from './works/WorkDetail';
+import { RowOpenButton } from '../components/ui';
+import { notifyError } from '../lib/notify';
 
 export default function Works({ isAdmin }: { isAdmin: boolean }) {
   const desktop = isDesktopMode();
@@ -60,11 +62,11 @@ export default function Works({ isAdmin }: { isAdmin: boolean }) {
   const persist = async (next: WorkRecord[]) => {
     const saved = desktop ? await saveDesktopSnapshot(SNAPSHOT_WORKS, next) : null;
     if (saved && !saved.ok) {
-      alert(`Não foi possível salvar as obras no banco.\n\nMotivo: ${saved.error}`);
+      notifyError(`Não foi possível salvar as obras no banco.\n\nMotivo: ${saved.error}`);
       return false;
     }
     if (!saveLocal(next)) {
-      alert('Não foi possível atualizar o armazenamento local de apoio.');
+      notifyError('Não foi possível atualizar o armazenamento local de apoio.');
       return false;
     }
     setWorks(next);
@@ -161,9 +163,10 @@ export default function Works({ isAdmin }: { isAdmin: boolean }) {
           <div className="search">
             <Search size={17} />
             <input
+              aria-label="Buscar obras"
               value={q}
               onChange={(e) => setQ(e.target.value)}
-              placeholder="Obra, endereço, empresa..."
+              placeholder="Obra, endereço, empresa…"
             />
           </div>
         </div>
@@ -178,7 +181,12 @@ export default function Works({ isAdmin }: { isAdmin: boolean }) {
               ['CONCLUIDA', 'Concluídas'],
             ] as const
           ).map(([v, l]) => (
-            <button key={v} className={filter === v ? 'selected' : ''} onClick={() => setFilter(v)}>
+            <button
+              key={v}
+              className={filter === v ? 'selected' : ''}
+              aria-pressed={filter === v}
+              onClick={() => setFilter(v)}
+            >
               {l}
             </button>
           ))}
@@ -214,7 +222,12 @@ export default function Works({ isAdmin }: { isAdmin: boolean }) {
                 {visible.map((w) => (
                   <tr key={w.id} onClick={() => setSelected(w.id)}>
                     <td>
-                      <b>{w.name}</b>
+                      <RowOpenButton
+                        label={`Abrir obra ${w.name}`}
+                        onOpen={() => setSelected(w.id)}
+                      >
+                        <b>{w.name}</b>
+                      </RowOpenButton>
                       <span className="sub">{w.address || 'Endereço não informado'}</span>
                     </td>
                     <td>{AREA_LABELS[w.area]}</td>

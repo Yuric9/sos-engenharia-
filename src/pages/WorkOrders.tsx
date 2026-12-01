@@ -1,13 +1,10 @@
 import { useMemo, useState } from 'react';
 import { Search, ChevronRight, Paperclip, ListChecks } from 'lucide-react';
 import { StatusOS, WorkOrder } from '../types';
+import { RowOpenButton, ShowMore, useShowMore } from '../components/ui';
+import { notifyError, notifySuccess } from '../lib/notify';
+import { estimateLabel, priorityLabel, statusLabel } from '../lib/labels';
 
-const priorityLabels: Record<WorkOrder['priority'], string> = {
-  BAIXA: 'BAIXA',
-  MEDIA: 'MÉDIA',
-  ALTA: 'ALTA',
-  URGENTE: 'URGENTE',
-};
 const bulkStatuses: { value: StatusOS; label: string }[] = [
   { value: 'ABERTA', label: 'Aberta' },
   { value: 'EM_ANDAMENTO', label: 'Em andamento' },
@@ -53,6 +50,7 @@ export default function WorkOrders({
       }),
     [orders, q, status, priority]
   );
+  const page = useShowMore(visible);
 
   const bulkPreview = useMemo(() => {
     const raw = bulkInput
@@ -100,7 +98,7 @@ export default function WorkOrders({
 
   const applyBulk = async () => {
     if (!bulkPreview.resolved.length)
-      return alert('Nenhuma O.S. ativa válida foi encontrada para alterar.');
+      return notifyError('Nenhuma O.S. ativa válida foi encontrada para alterar.');
     const label = bulkStatuses.find((x) => x.value === bulkStatus)?.label || bulkStatus;
     if (
       !confirm(
@@ -111,7 +109,7 @@ export default function WorkOrders({
     let pauseReason: string | undefined;
     if (bulkStatus === 'PARALISADA') {
       pauseReason = prompt('Motivo da paralisação (vale para todas as O.S. do lote):')?.trim();
-      if (!pauseReason) return alert('Informe o motivo da paralisação.');
+      if (!pauseReason) return notifyError('Informe o motivo da paralisação.');
     }
     setSavingBulk(true);
     try {
@@ -121,7 +119,7 @@ export default function WorkOrders({
         pauseReason
       );
       if (ok) {
-        alert(`${bulkPreview.resolved.length} O.S. atualizada(s) com sucesso.`);
+        notifySuccess(`${bulkPreview.resolved.length} O.S. atualizada(s) com sucesso.`);
         setBulkInput('');
       }
     } finally {
@@ -149,15 +147,7 @@ export default function WorkOrders({
             </p>
           </div>
         </div>
-        <div
-          style={{
-            display: 'grid',
-            gridTemplateColumns: 'minmax(260px,1fr) 240px auto',
-            gap: 12,
-            alignItems: 'end',
-            padding: '0 18px 14px',
-          }}
-        >
+        <div className="bulk-grid">
           <label style={{ display: 'grid', gap: 6, fontWeight: 700, fontSize: 12 }}>
             O.S. a alterar
             <textarea
@@ -199,7 +189,7 @@ export default function WorkOrders({
             disabled={savingBulk || !bulkPreview.resolved.length}
             onClick={applyBulk}
           >
-            {savingBulk ? 'Aplicando...' : 'Aplicar alteração'}
+            {savingBulk ? 'Aplicando…' : 'Aplicar alteração'}
           </button>
         </div>
         {bulkInput.trim() && (
@@ -248,9 +238,10 @@ export default function WorkOrders({
           <div className="search">
             <Search size={17} />
             <input
+              aria-label="Buscar O.S."
               value={q}
               onChange={(e) => setQ(e.target.value)}
-              placeholder="Número, secretaria, unidade, serviço, prioridade..."
+              placeholder="Número, secretaria, unidade, serviço, prioridade…"
             />
           </div>
         </div>
@@ -263,7 +254,12 @@ export default function WorkOrders({
             ['ATENDIDA', 'Atendidas'],
             ['CONCLUIDA', 'Concluídas'],
           ].map(([v, l]) => (
-            <button key={v} className={status === v ? 'selected' : ''} onClick={() => setStatus(v)}>
+            <button
+              key={v}
+              className={status === v ? 'selected' : ''}
+              aria-pressed={status === v}
+              onClick={() => setStatus(v)}
+            >
               {l}
             </button>
           ))}
@@ -279,6 +275,7 @@ export default function WorkOrders({
             <button
               key={v}
               className={priority === v ? 'selected' : ''}
+              aria-pressed={priority === v}
               onClick={() => setPriority(v)}
             >
               {l}
@@ -301,10 +298,12 @@ export default function WorkOrders({
               </tr>
             </thead>
             <tbody>
-              {visible.map((os) => (
+              {page.shown.map((os) => (
                 <tr key={os.id} onClick={() => onOpen(os.id)}>
                   <td>
-                    <b>#{os.number}</b>
+                    <RowOpenButton label={`Abrir O.S. ${os.number}`} onOpen={() => onOpen(os.id)}>
+                      <b>#{os.number}</b>
+                    </RowOpenButton>
                     {os.officeDocument && (
                       <span className="sub">
                         <Paperclip size={12} />
@@ -324,18 +323,16 @@ export default function WorkOrders({
                   <td>{os.team}</td>
                   <td>
                     <span className={`status priority-${os.priority.toLowerCase()}`}>
-                      {priorityLabels[os.priority]}
+                      {priorityLabel(os.priority)}
                     </span>
                   </td>
                   <td>
                     <b>{new Date(os.deadline + 'T12:00:00').toLocaleDateString('pt-BR')}</b>
-                    <span className="sub">
-                      {os.estimatedAmount} {os.estimatedUnit.toLowerCase()}
-                    </span>
+                    <span className="sub">{estimateLabel(os)}</span>
                   </td>
                   <td>
                     <span className={`status s-${os.status.toLowerCase()}`}>
-                      {os.status.replaceAll('_', ' ')}
+                      {statusLabel(os.status)}
                     </span>
                     {os.overdueDays > 0 && (
                       <span className="overdue">{os.overdueDays} dias atrasada</span>
@@ -348,6 +345,7 @@ export default function WorkOrders({
               ))}
             </tbody>
           </table>
+          <ShowMore total={page.total} hidden={page.hidden} onShowMore={page.showMore} />
         </div>
       </section>
     </>

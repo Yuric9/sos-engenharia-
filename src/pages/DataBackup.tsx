@@ -3,6 +3,7 @@ import { CheckCircle2, DatabaseBackup, Download, HardDrive, Upload } from 'lucid
 import { WorkOrder } from '../types';
 import { Catalogs } from '../lib/catalogs';
 import { runDesktopBackupSelfTest } from '../lib/nativeDb';
+import { notifyError, notifySuccess } from '../lib/notify';
 
 export interface SosBackupFile {
   format: 'SOS_BACKUP';
@@ -58,7 +59,7 @@ export default function DataBackup({
         !Array.isArray(parsed.orders) ||
         !parsed.catalogs
       ) {
-        alert('Este arquivo não é um backup válido ou seguro do S.O.S. versão atual.');
+        notifyError('Este arquivo não é um backup válido ou seguro do S.O.S. versão atual.');
         return;
       }
       if (
@@ -68,22 +69,22 @@ export default function DataBackup({
       )
         return;
       if (await onImport(parsed))
-        alert('Backup importado com sucesso. Usuários e senhas locais foram preservados.');
+        notifySuccess('Backup importado com sucesso. Usuários e senhas locais foram preservados.');
     } catch {
-      alert('Não foi possível ler o arquivo de backup.');
+      notifyError('Não foi possível ler o arquivo de backup.');
     }
   };
 
   const nativeBackup = async () => {
     const path = await onNativeBackup();
-    if (path) alert(`Backup SQLite criado com sucesso em:\n${path}`);
-    else alert('Não foi possível criar o backup SQLite.');
+    if (path) notifySuccess(`Backup SQLite criado com sucesso em:\n${path}`);
+    else notifyError('Não foi possível criar o backup SQLite.');
   };
   const selfTest = async () => {
     const result = await runDesktopBackupSelfTest();
-    if (result) alert(`Teste concluído com sucesso.\n\n${result}`);
+    if (result) notifySuccess(`Teste concluído com sucesso.\n\n${result}`);
     else
-      alert(
+      notifyError(
         'O autoteste de backup/restauração falhou. Nenhum dado real foi substituído. Verifique o HD e tente novamente.'
       );
   };
