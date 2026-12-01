@@ -11,6 +11,7 @@ on:
       - 'public/**'
       - 'scripts/**'
       - 'package.json'
+      - 'package-lock.json'
       - 'tsconfig.json'
       - 'vite.config.ts'
       - 'index.html'
@@ -31,7 +32,7 @@ jobs:
         run: |
           zip -r SOS-Engenharia-Auditoria-Completa.zip \
             src src-tauri docs scripts tests \
-            package.json tsconfig.json vite.config.ts index.html README.md .gitignore \
+            package.json package-lock.json tsconfig.json vite.config.ts index.html README.md .gitignore \
             vitest.config.ts .prettierrc.json .prettierignore \
             .github/workflows/build-portable-windows.yml \
             .github/workflows/package-source.yml \

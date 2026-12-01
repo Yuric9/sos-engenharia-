@@ -14,7 +14,7 @@ Versão atual: **0.6.0**
 ## Como rodar
 
 ```bash
-npm install
+npm ci               # instala as versões exatas do package-lock.json
 npm run dev          # versão web em http://localhost:5173
 npm run tauri dev    # versão desktop (exige Rust instalado)
 ```
