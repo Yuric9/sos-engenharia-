@@ -27,7 +27,7 @@ export default function WorkOrders({
 }: {
   orders: WorkOrder[];
   onOpen: (id: number) => void;
-  onBulkStatus: (ids: number[], status: StatusOS) => Promise<boolean>;
+  onBulkStatus: (ids: number[], status: StatusOS, pauseReason?: string) => Promise<boolean>;
 }) {
   const [q, setQ] = useState('');
   const [status, setStatus] = useState('TODAS');
@@ -108,11 +108,17 @@ export default function WorkOrders({
       )
     )
       return;
+    let pauseReason: string | undefined;
+    if (bulkStatus === 'PARALISADA') {
+      pauseReason = prompt('Motivo da paralisação (vale para todas as O.S. do lote):')?.trim();
+      if (!pauseReason) return alert('Informe o motivo da paralisação.');
+    }
     setSavingBulk(true);
     try {
       const ok = await onBulkStatus(
         bulkPreview.resolved.map((o) => o.id),
-        bulkStatus
+        bulkStatus,
+        pauseReason
       );
       if (ok) {
         alert(`${bulkPreview.resolved.length} O.S. atualizada(s) com sucesso.`);

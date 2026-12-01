@@ -48,7 +48,8 @@ async function readPdfText(file: File) {
   ]);
   GlobalWorkerOptions.workerSrc = pdfWorker;
   const data = await file.arrayBuffer();
-  const pdf = await getDocument({ data }).promise;
+  // Só lemos o texto: sem `eval`, que o pdf.js usaria para desenhar fontes.
+  const pdf = await getDocument({ data, isEvalSupported: false }).promise;
   const pages: string[] = [];
   for (let p = 1; p <= pdf.numPages; p++) {
     const content = await (await pdf.getPage(p)).getTextContent();
@@ -117,12 +118,15 @@ export default function WorkOrderForm({
   onCancel,
   onSave,
   catalogs,
+  canReopen,
 }: {
   initial?: WorkOrder;
   number: number;
   onCancel: () => void;
   onSave: (os: WorkOrder) => void | Promise<void>;
   catalogs: Catalogs;
+  /** Só o Admin muda o status de uma O.S. concluída ou cancelada. */
+  canReopen: boolean;
 }) {
   const [f, setF] = useState<WorkOrder>(
     initial ?? {
@@ -207,19 +211,21 @@ export default function WorkOrderForm({
         alert(`O anexo ${item.name} está inválido.`);
         return null;
       }
-      const storedPath = await saveDesktopAttachment(
+      const saved = await saveDesktopAttachment(
         order.id,
         item.id,
         item.name,
         item.type,
         item.dataUrl.slice(comma + 1)
       );
-      if (!storedPath) {
-        alert(`Não foi possível gravar o anexo ${item.name} no HD externo. A O.S. não foi salva.`);
+      if (!saved.ok) {
+        alert(
+          `Não foi possível gravar o anexo ${item.name}. A O.S. não foi salva.\n\nMotivo: ${saved.error}`
+        );
         return null;
       }
       const { dataUrl, ...rest } = item;
-      attachments.push({ ...rest, storedPath });
+      attachments.push({ ...rest, storedPath: saved.value });
     }
     return { ...order, attachments, attachmentsCount: attachments.length };
   };
@@ -326,6 +332,8 @@ export default function WorkOrderForm({
     if (!f.priority.trim()) missing.push('Prioridade');
     if (!Number.isFinite(f.estimatedAmount) || f.estimatedAmount <= 0)
       missing.push('Tempo previsto');
+    if (f.status === 'PARALISADA' && initial?.status !== 'PARALISADA' && !f.pauseReason?.trim())
+      missing.push('Motivo da paralisação');
     if (missing.length) {
       alert(`Ainda falta preencher: ${missing.join(', ')}.`);
       return;
@@ -340,6 +348,8 @@ export default function WorkOrderForm({
       setSaving(false);
     }
   };
+  const statusLocked =
+    !canReopen && !!initial && (initial.status === 'CONCLUIDA' || initial.status === 'CANCELADA');
   const materialPdfs = (f.attachments || []).filter((a) => a.category === 'MATERIAL');
   const osPdfs = (f.attachments || []).filter((a) => a.category === 'OFICIO');
   const lastOsPdf = osPdfs.length ? osPdfs[osPdfs.length - 1] : undefined;
@@ -584,6 +594,8 @@ export default function WorkOrderForm({
               <select
                 style={inputStyle}
                 value={f.status}
+                disabled={statusLocked}
+                title={statusLocked ? 'Somente o Admin pode reabrir esta O.S.' : undefined}
                 onChange={(e) => set('status', e.target.value)}
               >
                 {[
@@ -610,6 +622,23 @@ export default function WorkOrderForm({
                 onChange={(e) => set('progress', Number(e.target.value))}
               />
             </label>
+            {statusLocked && (
+              <p className="hint" style={{ gridColumn: '1 / -1', margin: 0 }}>
+                O.S. {initial.status === 'CONCLUIDA' ? 'concluída' : 'cancelada'}: somente o Admin
+                pode reabrir.
+              </p>
+            )}
+            {f.status === 'PARALISADA' && (
+              <label style={{ gridColumn: '1 / -1' }}>
+                <span>Motivo da paralisação</span>
+                <textarea
+                  style={{ ...inputStyle, minHeight: 60 }}
+                  value={f.pauseReason || ''}
+                  required={initial.status !== 'PARALISADA'}
+                  onChange={(e) => set('pauseReason', e.target.value)}
+                />
+              </label>
+            )}
           </div>
         )}
         <div style={{ display: 'flex', justifyContent: 'flex-end', gap: 10, marginTop: 20 }}>

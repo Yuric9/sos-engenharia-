@@ -11,6 +11,35 @@ async function invoke<T>(command: string, args?: Record<string, unknown>): Promi
   return api.invoke<T>(command, args);
 }
 
+/**
+ * Resultado de uma gravação no banco do desktop. Em caso de falha, `error` traz a mensagem
+ * do Rust (por exemplo "Sessão expirada" ou "Você não tem acesso a esta O.S."), para a tela
+ * mostrar o motivo real em vez de um aviso genérico.
+ */
+export type DesktopResult<T = void> = { ok: true; value: T } | { ok: false; error: string };
+
+function errorMessage(error: unknown): string {
+  if (typeof error === 'string' && error.trim()) return error;
+  if (error instanceof Error && error.message) return error.message;
+  return 'Erro desconhecido no banco de dados.';
+}
+
+/** Executa um comando do Rust e transforma a exceção em `DesktopResult`. */
+async function run<T>(
+  command: string,
+  args: Record<string, unknown>,
+  logLabel: string
+): Promise<DesktopResult<T>> {
+  try {
+    return { ok: true, value: await invoke<T>(command, args) };
+  } catch (error) {
+    console.error(logLabel, error);
+    return { ok: false, error: errorMessage(error) };
+  }
+}
+
+const SKIPPED: DesktopResult = { ok: true, value: undefined };
+
 export async function loadDesktopSnapshot<T>(key: string): Promise<T | null> {
   if (!isDesktopMode()) return null;
   try {
@@ -22,80 +51,51 @@ export async function loadDesktopSnapshot<T>(key: string): Promise<T | null> {
   }
 }
 
-export async function saveDesktopSnapshot<T>(key: string, value: T): Promise<boolean> {
-  if (!isDesktopMode()) return true;
-  try {
-    await invoke<void>('save_snapshot', { key, valueJson: JSON.stringify(value) });
-    return true;
-  } catch (error) {
-    console.error(`Falha ao salvar snapshot ${key} no SQLite.`, error);
-    return false;
-  }
+export async function saveDesktopSnapshot<T>(key: string, value: T): Promise<DesktopResult> {
+  if (!isDesktopMode()) return SKIPPED;
+  return run('save_snapshot', { key, valueJson: JSON.stringify(value) }, `Falha ao salvar ${key}.`);
 }
 
-export async function loadDesktopOrders<T>(): Promise<T[] | null> {
-  if (!isDesktopMode()) return null;
-  try {
-    return (await invoke<string[]>('load_orders')).map((raw) => JSON.parse(raw) as T);
-  } catch (error) {
-    console.error('Falha ao carregar O.S. do SQLite.', error);
-    return null;
-  }
+/** O.S. que o usuário logado pode ver. Só funciona depois do login. */
+export async function loadDesktopOrders<T>(): Promise<DesktopResult<T[]>> {
+  if (!isDesktopMode()) return { ok: true, value: [] };
+  const result = await run<string[]>('load_orders', {}, 'Falha ao carregar O.S. do SQLite.');
+  return result.ok ? { ok: true, value: result.value.map((raw) => JSON.parse(raw) as T) } : result;
 }
 
-export async function saveDesktopOrder<T>(order: T): Promise<boolean> {
-  if (!isDesktopMode()) return true;
-  try {
-    await invoke<void>('save_order', { orderJson: JSON.stringify(order) });
-    return true;
-  } catch (error) {
-    console.error('Falha ao salvar O.S. no SQLite.', error);
-    return false;
-  }
+export async function saveDesktopOrder<T>(order: T): Promise<DesktopResult> {
+  if (!isDesktopMode()) return SKIPPED;
+  return run('save_order', { orderJson: JSON.stringify(order) }, 'Falha ao salvar O.S.');
 }
 
-export async function deleteDesktopOrder(id: number): Promise<boolean> {
-  if (!isDesktopMode()) return true;
-  try {
-    await invoke<void>('delete_order', { id });
-    return true;
-  } catch (error) {
-    console.error('Falha ao excluir O.S. do banco SQLite.', error);
-    return false;
-  }
+export async function deleteDesktopOrder(id: number): Promise<DesktopResult> {
+  if (!isDesktopMode()) return SKIPPED;
+  return run('delete_order', { id }, 'Falha ao excluir O.S.');
 }
 
-export async function replaceDesktopOrders<T>(orders: T[]): Promise<boolean> {
-  if (!isDesktopMode()) return true;
-  try {
-    await invoke<void>('replace_orders', { orderJsons: orders.map((x) => JSON.stringify(x)) });
-    return true;
-  } catch (error) {
-    console.error('Falha ao importar O.S. no SQLite.', error);
-    return false;
-  }
+export async function replaceDesktopOrders<T>(orders: T[]): Promise<DesktopResult> {
+  if (!isDesktopMode()) return SKIPPED;
+  return run(
+    'replace_orders',
+    { orderJsons: orders.map((x) => JSON.stringify(x)) },
+    'Falha ao importar O.S.'
+  );
 }
 
-export async function saveDesktopAttachment<T>(
+/** Grava o arquivo em `sos-data/anexos` e devolve o caminho relativo dele. */
+export async function saveDesktopAttachment(
   osId: number,
   attachmentId: string,
   fileName: string,
   mimeType: string,
   dataBase64: string
-): Promise<string | null> {
-  if (!isDesktopMode()) return null;
-  try {
-    return await invoke<string>('save_attachment', {
-      osId,
-      attachmentId,
-      fileName,
-      mimeType,
-      dataBase64,
-    });
-  } catch (error) {
-    console.error('Falha ao salvar anexo no HD externo.', error);
-    return null;
-  }
+): Promise<DesktopResult<string>> {
+  if (!isDesktopMode()) return { ok: false, error: 'Disponível apenas na versão desktop.' };
+  return run(
+    'save_attachment',
+    { osId, attachmentId, fileName, mimeType, dataBase64 },
+    'Falha ao salvar anexo.'
+  );
 }
 
 export async function readDesktopAttachment(
@@ -111,26 +111,14 @@ export async function readDesktopAttachment(
   }
 }
 
-export async function deleteDesktopAttachment(storedPath: string): Promise<boolean> {
-  if (!isDesktopMode()) return true;
-  try {
-    await invoke<void>('delete_attachment', { storedPath });
-    return true;
-  } catch (error) {
-    console.error('Falha ao excluir anexo do HD externo.', error);
-    return false;
-  }
+export async function deleteDesktopAttachment(storedPath: string): Promise<DesktopResult> {
+  if (!isDesktopMode()) return SKIPPED;
+  return run('delete_attachment', { storedPath }, 'Falha ao excluir anexo.');
 }
 
-export async function openDesktopAttachment(storedPath: string): Promise<boolean> {
-  if (!isDesktopMode()) return false;
-  try {
-    await invoke<void>('open_attachment', { storedPath });
-    return true;
-  } catch (error) {
-    console.error('Falha ao abrir anexo no aplicativo padrão do Windows.', error);
-    return false;
-  }
+export async function openDesktopAttachment(storedPath: string): Promise<DesktopResult> {
+  if (!isDesktopMode()) return { ok: false, error: 'Disponível apenas na versão desktop.' };
+  return run('open_attachment', { storedPath }, 'Falha ao abrir anexo no programa padrão.');
 }
 
 export async function runDesktopBackupSelfTest(): Promise<string | null> {

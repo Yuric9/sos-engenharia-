@@ -55,4 +55,20 @@ describe('auth', () => {
     saveUsers([{ ...user, active: false }]);
     expect((await login('admin', 'senha-segura')).user).toBeNull();
   });
+
+  it('no desktop não guarda hash nem salt no navegador', async () => {
+    const user = await applyPassword(baseUser, 'senha-segura');
+    Object.defineProperty(globalThis, 'window', {
+      value: { __TAURI_INTERNALS__: {} },
+      configurable: true,
+    });
+    try {
+      saveUsers([user]);
+      expect(loadUsers()[0]).toMatchObject({ id: 1, login: 'admin' });
+      expect(loadUsers()[0].passwordHash).toBeUndefined();
+      expect(loadUsers()[0].passwordSalt).toBeUndefined();
+    } finally {
+      delete (globalThis as { window?: unknown }).window;
+    }
+  });
 });

@@ -233,8 +233,9 @@ export default function Works({ isAdmin }: { isAdmin: boolean }) {
     };
   }, []);
   const persist = async (next: WorkRecord[]) => {
-    if (desktop && !(await saveDesktopSnapshot(SNAPSHOT_WORKS, next))) {
-      alert('Não foi possível salvar as obras no banco SQLite do HD externo.');
+    const saved = desktop ? await saveDesktopSnapshot(SNAPSHOT_WORKS, next) : null;
+    if (saved && !saved.ok) {
+      alert(`Não foi possível salvar as obras no banco.\n\nMotivo: ${saved.error}`);
       return false;
     }
     if (!saveLocal(next)) {
@@ -294,7 +295,9 @@ export default function Works({ isAdmin }: { isAdmin: boolean }) {
         newMeasurement={newMeasurement}
         setNewMeasurement={setNewMeasurement}
         onSave={async (item) => {
-          if (await persist(works.map((x) => (x.id === item.id ? item : x)))) setSelected(item.id);
+          const saved = await persist(works.map((x) => (x.id === item.id ? item : x)));
+          if (saved) setSelected(item.id);
+          return saved;
         }}
       />
     );
@@ -597,7 +600,8 @@ function WorkDetail({
   onEdit: () => void;
   newMeasurement: boolean;
   setNewMeasurement: (v: boolean) => void;
-  onSave: (w: WorkRecord) => void;
+  /** Grava a obra; resolve `true` quando o banco confirmou a gravação. */
+  onSave: (w: WorkRecord) => Promise<boolean>;
 }) {
   const fileRef = useRef<HTMLInputElement>(null);
   const [docKind, setDocKind] = useState<DocumentKind>('OUTRO');
@@ -622,11 +626,11 @@ function WorkDetail({
           file.type || 'application/octet-stream',
           base64
         );
-        if (!saved) {
-          alert('Não foi possível salvar o arquivo no HD externo.');
+        if (!saved.ok) {
+          alert(`Não foi possível salvar o arquivo.\n\nMotivo: ${saved.error}`);
           return;
         }
-        storedPath = saved;
+        storedPath = saved.value;
       }
       const doc: WorkDocument = {
         id,
@@ -647,8 +651,9 @@ function WorkDetail({
   };
   const openDocument = async (doc: WorkDocument) => {
     if (isDesktopMode() && doc.storedPath) {
-      if (!(await openDesktopAttachment(doc.storedPath)))
-        alert('Não foi possível abrir o arquivo no programa padrão do Windows.');
+      const opened = await openDesktopAttachment(doc.storedPath);
+      if (!opened.ok)
+        alert(`Não foi possível abrir o arquivo no programa padrão.\n\nMotivo: ${opened.error}`);
       return;
     }
     let src = doc.dataUrl || '';
@@ -663,15 +668,18 @@ function WorkDetail({
   const removeDocument = async (doc: WorkDocument) => {
     if (!isAdmin) return;
     if (!confirm(`Excluir o arquivo "${doc.name}" desta obra?`)) return;
-    if (doc.storedPath && !(await deleteDesktopAttachment(doc.storedPath))) {
-      alert('Não foi possível excluir o arquivo físico.');
-      return;
-    }
-    onSave({
+    // Primeiro grava a obra sem o arquivo; só depois apaga o arquivo do disco.
+    const saved = await onSave({
       ...work,
       documents: work.documents.filter((x) => x.id !== doc.id),
       updatedAt: new Date().toISOString(),
     });
+    if (!saved || !doc.storedPath) return;
+    const removed = await deleteDesktopAttachment(doc.storedPath);
+    if (!removed.ok)
+      alert(
+        `O arquivo foi retirado da obra, mas não pôde ser apagado do disco.\n\nMotivo: ${removed.error}`
+      );
   };
   const removeMeasurement = (id: number) => {
     if (!isAdmin) return;

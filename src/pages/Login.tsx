@@ -30,9 +30,9 @@ export default function Login({ onLogin }: { onLogin: (u: AppUser) => void }) {
         );
         if (isDesktopMode()) {
           const persisted = await saveDesktopSnapshot(SNAPSHOT_USERS, [admin]);
-          if (!persisted)
+          if (!persisted.ok)
             throw new Error(
-              'Não foi possível gravar o administrador no banco do HD externo. Confira se o HD continua conectado.'
+              `Não foi possível gravar o administrador no banco. Motivo: ${persisted.error}`
             );
         }
         if (!saveUsers([admin])) throw new Error('Não foi possível criar o administrador.');

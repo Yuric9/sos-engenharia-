@@ -96,7 +96,8 @@ export default function WorkOrderDetail({
   actor: string;
   onBack: () => void;
   onEdit: () => void;
-  onChange: (os: WorkOrder) => void;
+  /** Grava a O.S.; resolve `true` quando o banco confirmou a gravação. */
+  onChange: (os: WorkOrder) => Promise<boolean>;
   onDelete: () => void;
   canDelete: boolean;
 }) {
@@ -229,9 +230,9 @@ export default function WorkOrderDetail({
     const createdAt = new Date().toISOString();
     if (desktop) {
       const dataBase64 = await fileToBase64(file);
-      const storedPath = await saveDesktopAttachment(os.id, id, file.name, file.type, dataBase64);
-      if (!storedPath) {
-        alert(`${file.name}: não foi possível salvar o arquivo no HD externo.`);
+      const saved = await saveDesktopAttachment(os.id, id, file.name, file.type, dataBase64);
+      if (!saved.ok) {
+        alert(`${file.name}: não foi possível salvar o arquivo.\n\nMotivo: ${saved.error}`);
         return null;
       }
       return {
@@ -239,7 +240,7 @@ export default function WorkOrderDetail({
         name: file.name,
         type: file.type,
         category,
-        storedPath,
+        storedPath: saved.value,
         sizeBytes: file.size,
         createdAt,
       };
@@ -270,8 +271,9 @@ export default function WorkOrderDetail({
   };
   const openAttachment = async (a: Attachment) => {
     if (desktop && a.storedPath && !a.type.startsWith('image/') && a.type !== 'application/pdf') {
-      if (!(await openDesktopAttachment(a.storedPath)))
-        alert('Não foi possível abrir este arquivo no programa padrão do Windows.');
+      const opened = await openDesktopAttachment(a.storedPath);
+      if (!opened.ok)
+        alert(`Não foi possível abrir este arquivo no programa padrão.\n\nMotivo: ${opened.error}`);
       return;
     }
     const url = await resolveUrl(a);
@@ -297,16 +299,18 @@ export default function WorkOrderDetail({
       )
     )
       return;
+    // Primeiro grava a O.S. sem o anexo; só depois apaga o arquivo. Se a gravação falhar,
+    // a O.S. continua apontando para um arquivo que ainda existe.
+    const next = attachments.filter((x) => x.id !== a.id);
+    if (!(await onChange({ ...os, attachments: next, attachmentsCount: next.length }))) return;
+    if (viewer?.attachment.id === a.id) setViewer(null);
     if (desktop && a.storedPath) {
       const removed = await deleteDesktopAttachment(a.storedPath);
-      if (!removed) {
-        alert('Não foi possível excluir o arquivo do HD externo.');
-        return;
-      }
+      if (!removed.ok)
+        alert(
+          `O anexo foi retirado da O.S., mas o arquivo não pôde ser apagado do disco.\n\nMotivo: ${removed.error}`
+        );
     }
-    if (viewer?.attachment.id === a.id) setViewer(null);
-    const next = attachments.filter((x) => x.id !== a.id);
-    onChange({ ...os, attachments: next, attachmentsCount: next.length });
   };
   const archive = () => onChange({ ...os, archived: !os.archived });
   const remove = () => {
