@@ -159,7 +159,15 @@ for (const token of [
 ])
   if (!detail.includes(token)) failures.push(`WorkOrderDetail: recurso esperado ausente: ${token}`);
 
-const works = readCode('src/pages/Works.tsx');
+// O módulo Obras fica em src/pages/Works.tsx e nos componentes de src/pages/works/.
+const works = new Code(
+  [
+    'src/pages/Works.tsx',
+    ...fs.readdirSync(path.join(root, 'src/pages/works')).map((f) => `src/pages/works/${f}`),
+  ]
+    .map((file) => squash(fs.readFileSync(path.join(root, file), 'utf8')))
+    .join('\n')
+);
 for (const obsolete of [
   'processNumber',
   'procurementMode',
