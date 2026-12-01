@@ -13,11 +13,22 @@ import {
   Users,
   MessageSquareText,
   ExternalLink,
-  ChevronLeft,
-  ChevronRight,
   X,
 } from 'lucide-react';
 import { Attachment, AuditEvent, WorkOrder } from '../types';
+import { buildOrderMessage, MESSAGE_LABELS, MessageKind, orderSummary } from '../lib/orderMessages';
+import AttachmentViewer from './orderDetail/AttachmentViewer';
+import {
+  ALLOWED_MIME,
+  DESKTOP_MAX_BYTES,
+  fileKind,
+  fileSize,
+  fileToBase64,
+  fileToDataUrl,
+  ViewerState,
+  WEB_MAX_BYTES,
+} from './orderDetail/attachmentFiles';
+import OrderPrintSheet from './orderDetail/OrderPrintSheet';
 import {
   deleteDesktopAttachment,
   isDesktopMode,
@@ -25,63 +36,6 @@ import {
   readDesktopAttachment,
   saveDesktopAttachment,
 } from '../lib/nativeDb';
-
-const DESKTOP_MAX_BYTES = 10 * 1024 * 1024;
-const WEB_MAX_BYTES = 900000;
-const ALLOWED_MIME = new Set([
-  'image/jpeg',
-  'image/png',
-  'image/webp',
-  'image/gif',
-  'application/pdf',
-  'application/msword',
-  'application/vnd.openxmlformats-officedocument.wordprocessingml.document',
-]);
-
-type ViewerState = { attachment: Attachment; url: string; imageIndex?: number } | null;
-type MessageKind = 'ATRASO' | 'PREVISAO' | 'ANDAMENTO' | 'MATERIAL' | 'FOTOS' | 'CONCLUSAO';
-const MESSAGE_LABELS: Record<MessageKind, string> = {
-  ATRASO: 'Cobrar atraso',
-  PREVISAO: 'Pedir previsão',
-  ANDAMENTO: 'Atualização de andamento',
-  MATERIAL: 'Material pendente',
-  FOTOS: 'Solicitar fotos',
-  CONCLUSAO: 'Confirmar conclusão',
-};
-
-function fileToBase64(file: File): Promise<string> {
-  return new Promise((resolve, reject) => {
-    const reader = new FileReader();
-    reader.onload = () => {
-      const value = String(reader.result || '');
-      const comma = value.indexOf(',');
-      if (comma < 0) return reject(new Error('Arquivo inválido'));
-      resolve(value.slice(comma + 1));
-    };
-    reader.onerror = () => reject(reader.error);
-    reader.readAsDataURL(file);
-  });
-}
-function fileToDataUrl(file: File): Promise<string> {
-  return new Promise((resolve, reject) => {
-    const reader = new FileReader();
-    reader.onload = () => resolve(String(reader.result));
-    reader.onerror = () => reject(reader.error);
-    reader.readAsDataURL(file);
-  });
-}
-const fileKind = (a: Attachment) =>
-  a.type === 'application/pdf'
-    ? 'PDF'
-    : a.type.includes('word')
-      ? 'WORD'
-      : a.type.startsWith('image/')
-        ? 'IMAGEM'
-        : 'ARQUIVO';
-const fileSize = (a: Attachment) =>
-  a.sizeBytes
-    ? `${(a.sizeBytes / 1024).toFixed(a.sizeBytes > 1024 * 1024 ? 1 : 0)} KB`
-    : 'Tamanho não informado';
 
 export default function WorkOrderDetail({
   os,
@@ -115,10 +69,7 @@ export default function WorkOrderDetail({
   const fmt = (date: string) => new Date(date + 'T12:00:00').toLocaleDateString('pt-BR');
   const fmtDateTime = (value: string) =>
     new Date(value).toLocaleString('pt-BR', { dateStyle: 'short', timeStyle: 'short' });
-  const locationLine = `${os.secretaria}${os.unidade ? ` / ${os.unidade}` : ''}${os.local ? ` / ${os.local}` : ''}`;
-  const teamLine =
-    os.team && os.team !== 'Não informado' ? `\nEquipe/empresa responsável: ${os.team}` : '';
-  const summary = `O.S. ${os.number} — ${os.secretaria} / ${os.unidade}\nServiço: ${os.description}\nEquipe: ${os.team}\nStatus: ${os.status.replaceAll('_', ' ')}\nProgresso: ${os.progress}%\nPrazo: ${fmt(os.deadline)}\nMateriais: ${os.materialsSummary || 'Não informado'}`;
+  const summary = orderSummary(os);
   const share = async () => {
     try {
       await navigator.clipboard.writeText(summary);
@@ -133,23 +84,9 @@ export default function WorkOrderDetail({
     os.status !== 'ATENDIDA' &&
     os.status !== 'CONCLUIDA' &&
     os.status !== 'CANCELADA';
-  const buildMessage = (kind: MessageKind) => {
-    const base = `O.S. nº ${os.number}\nServiço: ${os.description}\nLocal: ${locationLine}\nPrazo: ${fmt(os.deadline)}${teamLine}`;
-    if (kind === 'ATRASO')
-      return `Cobrança de O.S. em atraso\n\nOlá. Solicitamos atualização referente à ${base}.\nA O.S. encontra-se em atraso há ${os.overdueDays} ${os.overdueDays === 1 ? 'dia' : 'dias'}.\n\nFavor informar a situação atual do serviço e a previsão para conclusão.\n\nDepartamento de Engenharia`;
-    if (kind === 'PREVISAO')
-      return `Solicitação de previsão de atendimento\n\nOlá. Solicitamos uma previsão de atendimento referente à ${base}.\n\nFavor informar a data prevista para início/execução do serviço.\n\nDepartamento de Engenharia`;
-    if (kind === 'ANDAMENTO')
-      return `Solicitação de atualização de andamento\n\nOlá. Solicitamos atualização referente à ${base}.\nStatus atual: ${os.status.replaceAll('_', ' ')}\nProgresso registrado: ${os.progress}%\n\nFavor informar o que já foi executado, o que ainda falta e a previsão para conclusão.\n\nDepartamento de Engenharia`;
-    if (kind === 'MATERIAL')
-      return `Cobrança de material pendente\n\nOlá. Solicitamos atualização referente à ${base}.\nMateriais registrados: ${os.materialsSummary || 'não informados'}\n\nFavor informar a situação do material pendente e a previsão para continuidade do serviço.\n\nDepartamento de Engenharia`;
-    if (kind === 'FOTOS')
-      return `Solicitação de registro fotográfico\n\nOlá. Referente à ${base}.\n\nFavor encaminhar fotos do serviço executado, preferencialmente do antes, durante e após a execução, para registro e acompanhamento da O.S.\n\nDepartamento de Engenharia`;
-    return `Confirmação de conclusão de serviço\n\nOlá. Referente à ${base}.\n\nFavor confirmar se o serviço foi executado e concluído de forma satisfatória no local. Caso exista alguma pendência, pedimos que seja informada.\n\nDepartamento de Engenharia`;
-  };
   const openMessage = (kind: MessageKind) => {
     setMessageKind(kind);
-    setMessageDraft(buildMessage(kind));
+    setMessageDraft(buildOrderMessage(os, kind));
     setMessageOpen(true);
   };
   const registerMessage = () => {
@@ -317,90 +254,9 @@ export default function WorkOrderDetail({
     if (confirm(`Excluir definitivamente a O.S. ${os.number}?`)) onDelete();
   };
   const materialPdfs = attachments.filter((a) => a.category === 'MATERIAL');
-  const attachmentCount = attachments.length;
   return (
     <>
-      <section className="print-os-sheet" aria-hidden="true">
-        <div className="print-os-head">
-          <div>
-            <strong>S.O.S — Sistema de Ordens de Manutenção</strong>
-            <span>Departamento de Engenharia • Prefeitura Municipal de Trindade</span>
-          </div>
-          <b>O.S. {os.number}</b>
-        </div>
-        <div className="print-os-status">
-          <span>{os.status.replaceAll('_', ' ')}</span>
-          <strong>{os.serviceType}</strong>
-          <em>{os.progress}% concluído</em>
-        </div>
-        <div className="print-os-grid">
-          <div>
-            <label>Data de abertura</label>
-            <b>{fmt(os.openedAt)}</b>
-          </div>
-          <div>
-            <label>Prazo</label>
-            <b>{fmt(os.deadline)}</b>
-          </div>
-          <div>
-            <label>Prioridade</label>
-            <b>{os.priority}</b>
-          </div>
-          <div>
-            <label>Secretaria</label>
-            <b>{os.secretaria}</b>
-          </div>
-          <div>
-            <label>Unidade / Órgão</label>
-            <b>{os.unidade}</b>
-          </div>
-          <div>
-            <label>Local / Setor</label>
-            <b>{os.local || '—'}</b>
-          </div>
-          <div>
-            <label>Equipe</label>
-            <b>{os.team}</b>
-          </div>
-          <div>
-            <label>Origem da mão de obra</label>
-            <b>{os.workforceOrigin}</b>
-          </div>
-          <div>
-            <label>Tempo previsto</label>
-            <b>
-              {os.estimatedAmount} {os.estimatedUnit.toLowerCase()}
-            </b>
-          </div>
-        </div>
-        <div className="print-os-block">
-          <label>Descrição do serviço</label>
-          <p>{os.description}</p>
-        </div>
-        <div className="print-os-block">
-          <label>Materiais previstos/utilizados</label>
-          <p>{os.materialsSummary || 'Nenhum material informado.'}</p>
-        </div>
-        <div className="print-os-block">
-          <label>Observações</label>
-          <p>{os.observations || 'Nenhuma observação registrada.'}</p>
-        </div>
-        <div className="print-os-bottom">
-          <span>
-            Ofício / Documento: <b>{os.officeDocument || '—'}</b>
-          </span>
-          <span>
-            Anexos: <b>{attachmentCount}</b>
-          </span>
-          <span>
-            Atendida: <b>{os.attended ? 'Sim' : 'Não'}</b>
-          </span>
-        </div>
-        <div className="print-os-sign">
-          <div>Responsável pelo registro</div>
-          <div>Responsável pela execução/conferência</div>
-        </div>
-      </section>
+      <OrderPrintSheet os={os} />
       <header className="topbar">
         <div className="title-row">
           <button className="icon-btn" onClick={onBack}>
@@ -738,70 +594,12 @@ export default function WorkOrderDetail({
         </article>
       </section>
       {viewer && (
-        <div
-          className="attachment-viewer"
-          role="dialog"
-          aria-modal="true"
-          onClick={() => setViewer(null)}
-        >
-          <div className="attachment-viewer-card" onClick={(e) => e.stopPropagation()}>
-            <div className="attachment-viewer-head">
-              <div>
-                <strong>{viewer.attachment.name}</strong>
-                <span>
-                  {fileKind(viewer.attachment)} • {fileSize(viewer.attachment)}
-                  {viewer.imageIndex !== undefined
-                    ? ` • ${viewer.imageIndex + 1} de ${images.length}`
-                    : ''}
-                </span>
-              </div>
-              <button
-                className="icon-btn"
-                type="button"
-                title="Fechar"
-                onClick={() => setViewer(null)}
-              >
-                <X size={20} />
-              </button>
-            </div>
-            <div className="attachment-viewer-body">
-              {viewer.attachment.type.startsWith('image/') ? (
-                <>
-                  <img src={viewer.url} alt={viewer.attachment.name} />
-                  {images.length > 1 && (
-                    <>
-                      <button
-                        className="viewer-nav viewer-prev"
-                        type="button"
-                        onClick={() => navigateImage(-1)}
-                      >
-                        <ChevronLeft size={28} />
-                      </button>
-                      <button
-                        className="viewer-nav viewer-next"
-                        type="button"
-                        onClick={() => navigateImage(1)}
-                      >
-                        <ChevronRight size={28} />
-                      </button>
-                    </>
-                  )}
-                </>
-              ) : viewer.attachment.type === 'application/pdf' ? (
-                <iframe src={viewer.url} title={viewer.attachment.name} />
-              ) : (
-                <div className="unsupported-preview">
-                  <FileText size={54} />
-                  <strong>{viewer.attachment.name}</strong>
-                  <p>
-                    Este tipo de arquivo não possui pré-visualização interna. O arquivo continua
-                    armazenado normalmente na O.S.
-                  </p>
-                </div>
-              )}
-            </div>
-          </div>
-        </div>
+        <AttachmentViewer
+          viewer={viewer}
+          imageCount={images.length}
+          onClose={() => setViewer(null)}
+          onNavigate={(step) => void navigateImage(step)}
+        />
       )}
       {messageOpen && (
         <div
