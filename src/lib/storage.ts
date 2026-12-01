@@ -103,3 +103,13 @@ export function recalcOverdue(os: WorkOrder): WorkOrder {
 export function normalizeOrders(orders: WorkOrder[]) {
   return repairHistoricalDates(orders).map(recalcOverdue);
 }
+
+/**
+ * No desktop as O.S. vêm do SQLite depois do login, filtradas pelo perfil. Uma cópia no
+ * localStorage deixaria O.S. de outras áreas visíveis pelo DevTools, então ela é apagada.
+ */
+export function clearOrdersCache() {
+  try {
+    [KEY, ...OLD_KEYS].forEach((key) => localStorage.removeItem(key));
+  } catch {}
+}

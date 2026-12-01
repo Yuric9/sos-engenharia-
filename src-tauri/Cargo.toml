@@ -18,3 +18,4 @@ chrono = { version = "0.4", features = ["serde"] }
 base64 = "0.22"
 pbkdf2 = "0.12"
 sha2 = "0.10"
+open = "5"

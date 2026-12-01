@@ -14,7 +14,7 @@ Versão atual: **0.6.0**
 ## Como rodar
 
 ```bash
-npm install
+npm ci               # instala as versões exatas do package-lock.json
 npm run dev          # versão web em http://localhost:5173
 npm run tauri dev    # versão desktop (exige Rust instalado)
 ```
@@ -27,6 +27,7 @@ npm test             # testes automatizados
 npm run typecheck    # checagem de tipos
 npm run audit        # auditoria estática de UI e segurança
 npm run build        # build de produção
+cargo fmt --check --manifest-path src-tauri/Cargo.toml  # formatação do Rust
 cargo test --manifest-path src-tauri/Cargo.toml  # testes do backend Rust
 ```
 
@@ -63,9 +64,17 @@ Backup automático diário ao iniciar e backup manual na tela **Backup / Migraç
 - Senhas com PBKDF2-SHA256 (210.000 iterações) e salt aleatório.
 - Bloqueio de 15 minutos após 5 tentativas incorretas.
 - O backup JSON não inclui usuários, hashes ou senhas.
-- No desktop, o login e as permissões são verificados no Rust (`src-tauri/src/session.rs`): só o
-  Admin exclui O.S., importa, faz backup e altera usuários, cadastros e obras; operadores só gravam
-  O.S. da própria área. Ao fechar o programa a sessão termina e é preciso entrar de novo.
+- No desktop, o login e as permissões são verificados no Rust (`src-tauri/src/session.rs` e
+  `database.rs`), mesmo que um comando seja chamado direto pelo DevTools:
+  - só o Admin exclui O.S., importa, faz backup e altera usuários, cadastros e obras;
+  - operadores **veem e gravam** só as O.S. da própria área (as O.S. só são carregadas depois do
+    login, já filtradas);
+  - anexos seguem a permissão da O.S. dona deles; arquivos sem O.S. (obras) só o Admin substitui
+    ou exclui;
+  - O.S. concluída ou cancelada só é reaberta pelo Admin, e paralisar exige o motivo.
+- Hash e salt das senhas ficam só no banco: a tela nunca os recebe.
+- Ao fechar o programa a sessão termina e é preciso entrar de novo.
+- A janela do desktop tem Content Security Policy (`src-tauri/tauri.conf.json`).
 
 ## Importante
 
@@ -75,6 +84,6 @@ remova o HD com o S.O.S aberto.
 ## Próximos passos
 
 1. Migrar Obras para tabelas próprias.
-2. Ampliar os testes (importação de planilha e regras de O.S.).
+2. Ampliar os testes (importação de planilha).
 
 As regras de negócio estão documentadas em [`docs/LOGICA-SISTEMA.md`](docs/LOGICA-SISTEMA.md).

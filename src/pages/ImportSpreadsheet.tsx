@@ -2,6 +2,7 @@ import { useMemo, useRef, useState } from 'react';
 import { AlertTriangle, CheckCircle2, FileSpreadsheet, Upload } from 'lucide-react';
 import * as XLSX from 'xlsx';
 import { Priority, StatusOS, WorkOrder } from '../types';
+import { notifyError, notifySuccess } from '../lib/notify';
 
 type Parsed = {
   order: WorkOrder;
@@ -280,7 +281,7 @@ export default function ImportSpreadsheet({ orders, onImport }: Props) {
   const duplicates = parsed.filter((x) => x.duplicate).length;
 
   const load = async (file: File) => {
-    if (!effectiveOrigin) return alert('Informe a origem da planilha antes de carregar.');
+    if (!effectiveOrigin) return notifyError('Informe a origem da planilha antes de carregar.');
     setBusy(true);
     setFileLoaded(false);
     try {
@@ -320,20 +321,20 @@ export default function ImportSpreadsheet({ orders, onImport }: Props) {
       setHeaderInfo(headers.join(' • '));
       setFileLoaded(true);
       if (!out.length)
-        alert(
+        notifyError(
           `A planilha foi aberta, mas nenhuma O.S. foi reconhecida. O sistema procurou automaticamente a linha de cabeçalho. ${bad} linha(s) foram ignoradas. Nenhum dado foi salvo.`
         );
     } catch (err) {
       console.error(err);
       setFileLoaded(false);
-      alert('Não foi possível ler a planilha. Use um arquivo .xlsx, .xls ou .csv válido.');
+      notifyError('Não foi possível ler a planilha. Use um arquivo .xlsx, .xls ou .csv válido.');
     } finally {
       setBusy(false);
       if (fileRef.current) fileRef.current.value = '';
     }
   };
   const confirmImport = async () => {
-    if (!ready.length) return alert('Não há registros prontos para importar.');
+    if (!ready.length) return notifyError('Não há registros prontos para importar.');
     if (
       !confirm(
         `Importar e salvar ${ready.length} O.S. no sistema?\n\n${past} registro(s) de anos anteriores serão arquivados automaticamente.\n${duplicates && !includeDuplicates ? `${duplicates} possível(is) duplicidade(s) serão ignoradas.` : ''}`
@@ -344,7 +345,7 @@ export default function ImportSpreadsheet({ orders, onImport }: Props) {
     const ok = await onImport(ready.map((x) => x.order));
     setBusy(false);
     if (ok) {
-      alert(`${ready.length} O.S. importadas e salvas com sucesso.`);
+      notifySuccess(`${ready.length} O.S. importadas e salvas com sucesso.`);
       setParsed([]);
       setFileName('');
       setInvalid(0);
@@ -367,6 +368,7 @@ export default function ImportSpreadsheet({ orders, onImport }: Props) {
         <h3>1. Identifique a origem</h3>
         <div style={{ display: 'grid', gridTemplateColumns: '240px 1fr', gap: 12, maxWidth: 650 }}>
           <select
+            aria-label="Origem da planilha"
             value={origin}
             onChange={(e) => {
               setOrigin(e.target.value);
@@ -383,6 +385,7 @@ export default function ImportSpreadsheet({ orders, onImport }: Props) {
           </select>
           {origin === 'Outro' && (
             <input
+              aria-label="Nome da origem da planilha"
               value={customOrigin}
               onChange={(e) => setCustomOrigin(e.target.value)}
               placeholder="Nome da origem da planilha"
@@ -400,7 +403,7 @@ export default function ImportSpreadsheet({ orders, onImport }: Props) {
           disabled={busy || !effectiveOrigin}
         >
           <Upload size={17} />
-          {busy ? 'Processando...' : 'Selecionar planilha'}
+          {busy ? 'Processando…' : 'Selecionar planilha'}
         </button>
         <input
           ref={fileRef}

@@ -21,7 +21,9 @@ fn sql<T>(r: rusqlite::Result<T>) -> Res<T> {
 /// As tabelas só passam a ser a fonte dos dados depois que a migração terminou sem erro.
 pub fn is_active(conn: &Connection) -> Res<bool> {
     let flag: Option<String> = sql(conn
-        .query_row("SELECT value FROM settings WHERE key=?1", params![MIGRATED_FLAG], |r| r.get(0))
+        .query_row("SELECT value FROM settings WHERE key=?1", params![MIGRATED_FLAG], |r| {
+            r.get(0)
+        })
         .optional())?;
     Ok(flag.as_deref() == Some("1"))
 }
@@ -35,7 +37,9 @@ pub fn migrate_from_snapshots(conn: &mut Connection) -> Res<()> {
     }
     let snapshot = |key: &str| -> Res<Option<String>> {
         sql(conn
-            .query_row("SELECT value_json FROM app_snapshots WHERE key=?1", params![key], |r| r.get(0))
+            .query_row("SELECT value_json FROM app_snapshots WHERE key=?1", params![key], |r| {
+                r.get(0)
+            })
             .optional())
     };
     let users = snapshot("users")?;
@@ -99,7 +103,15 @@ fn parse_list(raw: &str, what: &str) -> Res<Vec<Map<String, Value>>> {
 
 // ---------- auditoria ----------
 
-fn audit(tx: &Transaction<'_>, actor: Option<i64>, action: &str, entity: &str, id: i64, before: Option<&Value>, after: Option<&Value>) -> Res<()> {
+fn audit(
+    tx: &Transaction<'_>,
+    actor: Option<i64>,
+    action: &str,
+    entity: &str,
+    id: i64,
+    before: Option<&Value>,
+    after: Option<&Value>,
+) -> Res<()> {
     sql(tx.execute(
         "INSERT INTO audit_logs(user_id,action,entity_type,entity_id,before_json,after_json,machine) VALUES(?1,?2,?3,?4,?5,?6,?7)",
         params![
@@ -208,14 +220,29 @@ pub fn write_users(tx: &Transaction<'_>, raw: &str, actor: Option<i64>, with_aud
     }
     if with_audit {
         let after = read_users(tx)?;
-        let old: HashMap<i64, &Value> =
-            before.iter().filter_map(|u| u.get("id").and_then(Value::as_i64).map(|id| (id, u))).collect();
+        let old: HashMap<i64, &Value> = before
+            .iter()
+            .filter_map(|u| u.get("id").and_then(Value::as_i64).map(|id| (id, u)))
+            .collect();
         let clean = |list: &[Value], prev: &HashMap<i64, &Value>| -> Vec<Value> {
             list.iter()
-                .map(|u| user_for_audit(u, u.get("id").and_then(Value::as_i64).and_then(|id| prev.get(&id).copied())))
+                .map(|u| {
+                    user_for_audit(
+                        u,
+                        u.get("id")
+                            .and_then(Value::as_i64)
+                            .and_then(|id| prev.get(&id).copied()),
+                    )
+                })
                 .collect()
         };
-        audit_changes(tx, actor, "USER", &clean(&before, &HashMap::new()), &clean(&after, &old))?;
+        audit_changes(
+            tx,
+            actor,
+            "USER",
+            &clean(&before, &HashMap::new()),
+            &clean(&after, &old),
+        )?;
     }
     Ok(())
 }
@@ -258,9 +285,13 @@ pub fn write_catalogs(tx: &Transaction<'_>, raw: &str, actor: Option<i64>, with_
     let before = if with_audit { read_catalogs(tx)? } else { Value::Null };
     sql(tx.execute("DELETE FROM catalog_items", []))?;
     for (kind, list) in &parsed {
-        let Value::Array(items) = list else { return Err(format!("Cadastro {kind} inválido")) };
+        let Value::Array(items) = list else {
+            return Err(format!("Cadastro {kind} inválido"));
+        };
         for (position, item) in items.iter().enumerate() {
-            let Value::Object(obj) = item else { return Err(format!("Item de {kind} inválido")) };
+            let Value::Object(obj) = item else {
+                return Err(format!("Item de {kind} inválido"));
+            };
             let mut obj = obj.clone();
             let id = take_id(&mut obj, "Cadastro")?;
             let name = take_str(&mut obj, "name").unwrap_or_default();
@@ -306,9 +337,12 @@ mod tests {
 
     fn db() -> Connection {
         let conn = Connection::open_in_memory().unwrap();
-        conn.execute_batch(include_str!("../migrations/001_initial.sql")).unwrap();
-        conn.execute_batch(include_str!("../migrations/002_operational_hardening.sql")).unwrap();
-        conn.execute_batch(include_str!("../migrations/003_registry_tables.sql")).unwrap();
+        conn.execute_batch(include_str!("../migrations/001_initial.sql"))
+            .unwrap();
+        conn.execute_batch(include_str!("../migrations/002_operational_hardening.sql"))
+            .unwrap();
+        conn.execute_batch(include_str!("../migrations/003_registry_tables.sql"))
+            .unwrap();
         conn
     }
     fn audits(conn: &Connection, entity: &str) -> Vec<(String, i64, Option<String>)> {
@@ -340,14 +374,19 @@ mod tests {
                          {"id": 2000, "name": "Id repetido", "active": false}],
             "equipes": [], "tecnicos": [], "materiais": [{"id": 1, "name": "Cimento", "detail": "saco", "active": true}]
         });
-        conn.execute("INSERT INTO app_snapshots(key,value_json) VALUES('users',?1),('catalogs',?2)",
-            params![sample_users().to_string(), catalogs.to_string()]).unwrap();
+        conn.execute(
+            "INSERT INTO app_snapshots(key,value_json) VALUES('users',?1),('catalogs',?2)",
+            params![sample_users().to_string(), catalogs.to_string()],
+        )
+        .unwrap();
         migrate_from_snapshots(&mut conn).unwrap();
         assert!(is_active(&conn).unwrap());
         assert_eq!(Value::Array(read_users(&conn).unwrap()), sample_users());
         assert_eq!(read_catalogs(&conn).unwrap(), catalogs);
         // o snapshot antigo continua lá como cópia de segurança
-        let kept: i64 = conn.query_row("SELECT COUNT(*) FROM app_snapshots", [], |r| r.get(0)).unwrap();
+        let kept: i64 = conn
+            .query_row("SELECT COUNT(*) FROM app_snapshots", [], |r| r.get(0))
+            .unwrap();
         assert_eq!(kept, 2);
         // migração não gera auditoria
         assert!(audits(&conn, "USER").is_empty());
@@ -368,7 +407,11 @@ mod tests {
     #[test]
     fn snapshot_invalido_nao_ativa_tabelas() {
         let mut conn = db();
-        conn.execute("INSERT INTO app_snapshots(key,value_json) VALUES('users','{quebrado')", []).unwrap();
+        conn.execute(
+            "INSERT INTO app_snapshots(key,value_json) VALUES('users','{quebrado')",
+            [],
+        )
+        .unwrap();
         assert!(migrate_from_snapshots(&mut conn).is_err());
         assert!(!is_active(&conn).unwrap());
     }
@@ -390,7 +433,9 @@ mod tests {
         assert!(actions.contains(&"UPDATE") && actions.contains(&"DELETE"));
         let update = log.iter().find(|(a, _, _)| a == "UPDATE").unwrap().2.clone().unwrap();
         assert!(update.contains("senhaAlterada") && !update.contains("nova"));
-        assert!(log.iter().all(|(_, _, after)| after.as_deref().map_or(true, |j| !j.contains("passwordHash"))));
+        assert!(log
+            .iter()
+            .all(|(_, _, after)| after.as_deref().map_or(true, |j| !j.contains("passwordHash"))));
     }
 
     #[test]

@@ -13,6 +13,8 @@ import {
   ShieldCheck,
   FileSpreadsheet,
   HardHat,
+  Menu,
+  X,
 } from 'lucide-react';
 import Dashboard from './pages/Dashboard';
 import WorkOrderDetail from './pages/WorkOrderDetail';
@@ -29,13 +31,28 @@ import Auditoria from './pages/Auditoria';
 
 // A importação usa a biblioteca de planilhas (pesada) e só é aberta pelo Admin.
 const ImportSpreadsheet = lazy(() => import('./pages/ImportSpreadsheet'));
-import { AuditEvent, AuditKind, StatusOS, WorkOrder } from './types';
-import { loadOrders, normalizeOrders, recalcOverdue, saveOrders } from './lib/storage';
+import { StatusOS, WorkOrder } from './types';
+import {
+  clearOrdersCache,
+  loadOrders,
+  normalizeOrders,
+  recalcOverdue,
+  saveOrders,
+} from './lib/storage';
 import { AppUser, UserScope, currentUser, loadUsers, logout, saveUsers } from './lib/auth';
 import { Catalogs, loadCatalogs, saveCatalogs } from './lib/catalogs';
-import { compactScopeValue, orderScope } from './lib/orderScope';
+import { orderScope } from './lib/orderScope';
+import {
+  auditEvent,
+  CLOSED_STATUSES,
+  duplicateWarning,
+  prepareHistoricalOrders,
+  statusChangeError,
+  withAutoAudit,
+} from './lib/orderRules';
 import {
   createDesktopBackup,
+  DesktopResult,
   deleteDesktopOrder,
   desktopSessionUserId,
   getDesktopDatabaseLocation,
@@ -48,6 +65,7 @@ import {
   SNAPSHOT_CATALOGS,
   SNAPSHOT_USERS,
 } from './lib/nativeDb';
+import { notifyError } from './lib/notify';
 
 type View =
   | 'dashboard'
@@ -71,91 +89,6 @@ const SCOPE_LABELS: Record<UserScope, string> = {
   EDUCACAO: 'Educação',
   GABINETE: 'Gabinete do Prefeito',
 };
-function yearOf(date: string) {
-  return /^\d{4}-/.test(date) ? date.slice(0, 4) : '';
-}
-function compact(v?: string) {
-  return compactScopeValue(v);
-}
-function prepareHistoricalOrders(items: WorkOrder[]) {
-  const currentYear = new Date().getFullYear();
-  return items.map((o) => {
-    const y = Number(yearOf(o.openedAt));
-    return y > 0 && y < currentYear && !o.archived ? { ...o, archived: true } : o;
-  });
-}
-function audit(
-  kind: AuditKind,
-  label: string,
-  actor: string,
-  detail?: string,
-  messageKind?: string
-): AuditEvent {
-  return {
-    id: crypto.randomUUID(),
-    at: new Date().toISOString(),
-    kind,
-    label,
-    detail,
-    actor,
-    messageKind,
-  };
-}
-function comparable(o: WorkOrder) {
-  const { history, ...rest } = o;
-  return rest;
-}
-function withAutoAudit(before: WorkOrder | undefined, next: WorkOrder, actor: string): WorkOrder {
-  const history = [...(next.history || before?.history || [])];
-  if (!before)
-    return {
-      ...next,
-      history: [
-        audit('CRIACAO', 'O.S. criada', actor, `O.S. ${next.number}/${yearOf(next.openedAt)}`),
-        ...history,
-      ],
-    };
-  let added = false;
-  if (before.status !== next.status) {
-    history.unshift(
-      audit(
-        'STATUS',
-        'Status alterado',
-        actor,
-        `${before.status.replaceAll('_', ' ')} → ${next.status.replaceAll('_', ' ')}`
-      )
-    );
-    added = true;
-  }
-  if (before.archived !== next.archived) {
-    history.unshift(
-      audit(
-        next.archived ? 'ARQUIVO' : 'RESTAURACAO',
-        next.archived ? 'O.S. arquivada' : 'O.S. restaurada',
-        actor
-      )
-    );
-    added = true;
-  }
-  const beforeIds = new Set((before.attachments || []).map((a) => a.id));
-  const nextIds = new Set((next.attachments || []).map((a) => a.id));
-  const addedFiles = (next.attachments || []).filter((a) => !beforeIds.has(a.id));
-  const removedFiles = (before.attachments || []).filter((a) => !nextIds.has(a.id));
-  if (addedFiles.length || removedFiles.length) {
-    const detail = [
-      addedFiles.length ? `${addedFiles.length} anexado(s)` : null,
-      removedFiles.length ? `${removedFiles.length} removido(s)` : null,
-    ]
-      .filter(Boolean)
-      .join(' • ');
-    history.unshift(audit('ANEXO', 'Anexos atualizados', actor, detail));
-    added = true;
-  }
-  if (!added && JSON.stringify(comparable(before)) !== JSON.stringify(comparable(next)))
-    history.unshift(audit('EDICAO', 'O.S. editada', actor));
-  return { ...next, history };
-}
-
 function ensureWorkforceOptions(c: Catalogs): Catalogs {
   const obsolete = new Set(['Equipe da Secretaria', 'Empresa Terceirizada']);
   const equipes = c.equipes
@@ -194,15 +127,19 @@ function ensureWorkforceOptions(c: Catalogs): Catalogs {
 export default function App() {
   const desktop = isDesktopMode();
   const [session, setSession] = useState<AppUser | null>(() => currentUser());
+  // No desktop as O.S. só chegam do Rust depois do login (já filtradas pela área do usuário).
   const [orders, setOrders] = useState<WorkOrder[]>(() =>
-    prepareHistoricalOrders(normalizeOrders(loadOrders()))
+    desktop ? [] : prepareHistoricalOrders(normalizeOrders(loadOrders()))
   );
   const [catalogs, setCatalogs] = useState<Catalogs>(() => ensureWorkforceOptions(loadCatalogs()));
   const [users, setUsers] = useState<AppUser[]>(() => loadUsers());
   const [selected, setSelected] = useState<number | null>(null);
   const [view, setView] = useState<View>('dashboard');
+  // No celular o menu lateral fica recolhido para o conteúdo aparecer primeiro.
+  const [menuOpen, setMenuOpen] = useState(false);
   const [hydrating, setHydrating] = useState(desktop);
   const [databaseLocation, setDatabaseLocation] = useState<string | null>(null);
+  const [loadingOrders, setLoadingOrders] = useState(false);
 
   useEffect(() => {
     if (!desktop) {
@@ -211,19 +148,13 @@ export default function App() {
     }
     let cancelled = false;
     (async () => {
-      const [savedOrders, savedCatalogs, savedUsers, location] = await Promise.all([
-        loadDesktopOrders<WorkOrder>(),
+      clearOrdersCache();
+      const [savedCatalogs, savedUsers, location] = await Promise.all([
         loadDesktopSnapshot<Catalogs>(SNAPSHOT_CATALOGS),
         loadDesktopSnapshot<AppUser[]>(SNAPSHOT_USERS),
         getDesktopDatabaseLocation(),
       ]);
       if (cancelled) return;
-      if (savedOrders) {
-        const raw = normalizeOrders(savedOrders);
-        const normalized = prepareHistoricalOrders(raw);
-        saveOrders(normalized);
-        setOrders(normalized);
-      }
       if (savedCatalogs) {
         const prepared = ensureWorkforceOptions(savedCatalogs);
         saveCatalogs(prepared);
@@ -231,8 +162,15 @@ export default function App() {
       } else await saveDesktopSnapshot(SNAPSHOT_CATALOGS, catalogs);
       if (savedUsers) {
         saveUsers(savedUsers);
-        setUsers(savedUsers);
-      } else await saveDesktopSnapshot(SNAPSHOT_USERS, users);
+        setUsers(loadUsers());
+      } else if (users.length && users.every((u) => u.passwordHash && u.passwordSalt)) {
+        // Versões antigas guardavam os usuários só no navegador: leva-os para o banco.
+        await saveDesktopSnapshot(SNAPSHOT_USERS, users);
+      } else {
+        // O banco é a fonte dos usuários no desktop. Sem usuários lá, vale o primeiro acesso.
+        saveUsers([]);
+        setUsers([]);
+      }
       setDatabaseLocation(location);
       // A sessão do Rust some ao fechar o programa; sem ela as gravações seriam recusadas.
       const backendUserId = await desktopSessionUserId();
@@ -246,11 +184,37 @@ export default function App() {
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, []);
 
+  // Depois do login (ou ao reabrir com a sessão do Rust ativa), busca as O.S. no banco.
+  const sessionId = session?.id;
+  useEffect(() => {
+    if (!desktop || hydrating) return;
+    if (sessionId === undefined) {
+      setOrders([]);
+      return;
+    }
+    let cancelled = false;
+    setLoadingOrders(true);
+    loadDesktopOrders<WorkOrder>().then((result) => {
+      if (cancelled) return;
+      setLoadingOrders(false);
+      if (!result.ok) {
+        notifyError(`Não foi possível carregar as O.S. do banco.\n\n${result.error}`);
+        return;
+      }
+      setOrders(prepareHistoricalOrders(normalizeOrders(result.value)));
+    });
+    return () => {
+      cancelled = true;
+    };
+  }, [desktop, hydrating, sessionId]);
+
+  useEffect(() => setMenuOpen(false), [view, selected]);
+
   if (hydrating)
     return (
       <div style={{ padding: 32, fontFamily: 'system-ui' }}>
         <h2>S.O.S</h2>
-        <p>Carregando banco de dados do HD externo...</p>
+        <p>Carregando banco de dados do HD externo…</p>
       </div>
     );
   if (!session)
@@ -275,6 +239,12 @@ export default function App() {
     setView('dashboard');
   };
 
+  /** Mostra o motivo real da falha devolvido pelo banco (sessão, permissão, HD etc.). */
+  const failed = (message: string, result: DesktopResult<unknown>) => {
+    if (!result.ok) notifyError(`${message}\n\nMotivo: ${result.error}`);
+    return false;
+  };
+
   const persistOrderChange = async (producer: (previous: WorkOrder[]) => WorkOrder[]) => {
     const next = prepareHistoricalOrders(producer(orders)).map(recalcOverdue);
     if (desktop) {
@@ -283,25 +253,19 @@ export default function App() {
       for (const item of next) {
         const before = oldById.get(item.id);
         if (!before || JSON.stringify(before) !== JSON.stringify(item)) {
-          if (!(await saveDesktopOrder(item))) {
-            alert(
-              'Não foi possível salvar a O.S. no banco SQLite do HD externo. Confira se o HD continua conectado.'
-            );
-            return false;
-          }
+          const saved = await saveDesktopOrder(item);
+          if (!saved.ok) return failed(`Não foi possível salvar a O.S. ${item.number}.`, saved);
         }
       }
       for (const item of orders) {
         if (!nextById.has(item.id)) {
-          if (!(await deleteDesktopOrder(item.id))) {
-            alert('Não foi possível excluir a O.S. do banco SQLite.');
-            return false;
-          }
+          const deleted = await deleteDesktopOrder(item.id);
+          if (!deleted.ok)
+            return failed(`Não foi possível excluir a O.S. ${item.number}.`, deleted);
         }
       }
-      saveOrders(next);
     } else if (!saveOrders(next)) {
-      alert(
+      notifyError(
         'Não foi possível salvar a alteração. O armazenamento deste navegador pode estar cheio.'
       );
       return false;
@@ -312,29 +276,31 @@ export default function App() {
 
   const persistCatalogs = async (next: Catalogs) => {
     if (desktop) {
-      if (!(await saveDesktopSnapshot(SNAPSHOT_CATALOGS, next))) {
-        alert('Não foi possível salvar o cadastro no banco SQLite do HD externo.');
+      const saved = await saveDesktopSnapshot(SNAPSHOT_CATALOGS, next);
+      if (!saved.ok) {
+        failed('Não foi possível salvar o cadastro.', saved);
         return;
       }
       saveCatalogs(next);
     } else if (!saveCatalogs(next)) {
-      alert('Não foi possível salvar o cadastro.');
+      notifyError('Não foi possível salvar o cadastro.');
       return;
     }
     setCatalogs(next);
   };
   const persistUsers = async (next: AppUser[]) => {
     if (desktop) {
-      if (!(await saveDesktopSnapshot(SNAPSHOT_USERS, next))) {
-        alert('Não foi possível salvar o usuário no banco SQLite do HD externo.');
+      const saved = await saveDesktopSnapshot(SNAPSHOT_USERS, next);
+      if (!saved.ok) {
+        failed('Não foi possível salvar o usuário.', saved);
         return;
       }
       saveUsers(next);
     } else if (!saveUsers(next)) {
-      alert('Não foi possível salvar a alteração de usuário.');
+      notifyError('Não foi possível salvar a alteração de usuário.');
       return;
     }
-    setUsers(next);
+    setUsers(loadUsers());
     const refreshed = next.find((x) => x.id === session.id && x.active);
     if (refreshed) setSession(refreshed);
   };
@@ -343,16 +309,13 @@ export default function App() {
     const nextOrders = prepareHistoricalOrders(normalizeOrders(backup.orders));
     const nextCatalogs = ensureWorkforceOptions(backup.catalogs);
     if (desktop) {
-      if (
-        !(await replaceDesktopOrders(nextOrders)) ||
-        !(await saveDesktopSnapshot(SNAPSHOT_CATALOGS, nextCatalogs))
-      ) {
-        alert('A importação não foi concluída no banco do HD externo.');
-        return false;
-      }
+      const replaced = await replaceDesktopOrders(nextOrders);
+      if (!replaced.ok) return failed('A importação das O.S. não foi concluída.', replaced);
+      const saved = await saveDesktopSnapshot(SNAPSHOT_CATALOGS, nextCatalogs);
+      if (!saved.ok) return failed('A importação dos cadastros não foi concluída.', saved);
     }
-    if (!saveOrders(nextOrders) || !saveCatalogs(nextCatalogs)) {
-      alert('Não foi possível atualizar o armazenamento local de apoio.');
+    if ((!desktop && !saveOrders(nextOrders)) || !saveCatalogs(nextCatalogs)) {
+      notifyError('Não foi possível atualizar o armazenamento local de apoio.');
       return false;
     }
     setOrders(nextOrders);
@@ -375,7 +338,7 @@ export default function App() {
         ...item,
         id,
         history: [
-          audit(
+          auditEvent(
             'IMPORTACAO',
             'O.S. importada de planilha',
             session.name,
@@ -389,13 +352,10 @@ export default function App() {
       recalcOverdue
     );
     if (desktop) {
-      if (!(await replaceDesktopOrders(merged))) {
-        alert('A planilha não pôde ser gravada no banco do HD externo.');
-        return false;
-      }
-    }
-    if (!saveOrders(merged)) {
-      alert('Não foi possível atualizar o armazenamento local de apoio.');
+      const replaced = await replaceDesktopOrders(merged);
+      if (!replaced.ok) return failed('A planilha não pôde ser gravada no banco.', replaced);
+    } else if (!saveOrders(merged)) {
+      notifyError('Não foi possível atualizar o armazenamento local de apoio.');
       return false;
     }
     setOrders(merged);
@@ -403,16 +363,21 @@ export default function App() {
     return true;
   };
 
-  const updateOrder = async (os: WorkOrder) => {
+  const updateOrder = async (os: WorkOrder): Promise<boolean> => {
     if (!canSeeAll && orderScope(os) !== sessionScope) {
-      alert('Você não tem acesso a esta O.S.');
-      return;
+      notifyError('Você não tem acesso a esta O.S.');
+      return false;
     }
     if (!Number.isInteger(os.number) || os.number <= 0) {
-      alert('Informe um número de O.S. válido.');
-      return;
+      notifyError('Informe um número de O.S. válido.');
+      return false;
     }
     const before = orders.find((x) => x.id === os.id);
+    const ruleError = statusChangeError(before, os, isAdmin);
+    if (ruleError) {
+      notifyError(ruleError);
+      return false;
+    }
     const secured =
       !isAdmin && sessionScope !== 'GABINETE'
         ? { ...os, importOrigin: SCOPE_LABELS[sessionScope] }
@@ -422,13 +387,28 @@ export default function App() {
       previous.map((x) => (x.id === updated.id ? updated : x))
     );
     if (saved) setSelected(updated.id);
+    return saved;
   };
-  const bulkStatusChange = async (ids: number[], status: StatusOS) => {
+  const bulkStatusChange = async (ids: number[], status: StatusOS, pauseReason?: string) => {
     const requested = new Set(ids);
-    const allowed = new Set(accessibleOrders.filter((o) => !o.archived).map((o) => o.id));
+    // Operador não reabre O.S. concluída/cancelada: essas ficam de fora do lote.
+    const reopenBlocked = (o: WorkOrder) =>
+      !isAdmin && CLOSED_STATUSES.includes(o.status) && o.status !== status;
+    const allowed = new Set(
+      accessibleOrders.filter((o) => !o.archived && !reopenBlocked(o)).map((o) => o.id)
+    );
     const targets = orders.filter((o) => requested.has(o.id) && allowed.has(o.id) && !o.archived);
+    const skipped = orders.filter((o) => requested.has(o.id) && reopenBlocked(o));
+    if (skipped.length)
+      notifyError(
+        `${skipped.length} O.S. concluída(s) ou cancelada(s) ficaram de fora: somente o Admin pode reabri-las (${skipped.map((o) => o.number).join(', ')}).`
+      );
     if (!targets.length) {
-      alert('Nenhuma O.S. ativa válida foi encontrada para atualização.');
+      notifyError('Nenhuma O.S. ativa válida foi encontrada para atualização.');
+      return false;
+    }
+    if (status === 'PARALISADA' && !pauseReason?.trim()) {
+      notifyError('Informe o motivo da paralisação.');
       return false;
     }
     return persistOrderChange((previous) =>
@@ -437,6 +417,7 @@ export default function App() {
         const next: WorkOrder = {
           ...o,
           status,
+          pauseReason: status === 'PARALISADA' ? pauseReason?.trim() : o.pauseReason,
           attended: status === 'ATENDIDA' || status === 'CONCLUIDA',
           progress: status === 'CONCLUIDA' ? 100 : o.progress,
         };
@@ -458,7 +439,7 @@ export default function App() {
     );
     const targets = orders.filter((o) => requested.has(o.id) && allowed.has(o.id));
     if (!targets.length) {
-      alert('Nenhuma O.S. ativa em atraso foi encontrada para registrar a cobrança.');
+      notifyError('Nenhuma O.S. ativa em atraso foi encontrada para registrar a cobrança.');
       return false;
     }
     return persistOrderChange((previous) =>
@@ -467,7 +448,7 @@ export default function App() {
         const previousCharges = (o.history || []).filter(
           (h) => h.kind === 'MENSAGEM' && h.messageKind === 'ATRASO'
         ).length;
-        const event = audit(
+        const event = auditEvent(
           'MENSAGEM',
           'Cobrança em lote — atraso',
           session.name,
@@ -480,7 +461,7 @@ export default function App() {
   };
   const saveForm = async (os: WorkOrder) => {
     if (!Number.isInteger(os.number) || os.number <= 0) {
-      alert('Informe um número de O.S. válido.');
+      notifyError('Informe um número de O.S. válido.');
       return;
     }
     const secured =
@@ -489,46 +470,21 @@ export default function App() {
         : !os.importOrigin
           ? { ...os, importOrigin: SCOPE_LABELS[orderScope(os)] }
           : os;
-    const exists = orders.some((x) => x.id === secured.id);
-    const candidates = orders.filter((x) => x.id !== secured.id);
-    const source = compact(secured.importOrigin || secured.secretaria);
-    const sameNumberYear = candidates.find(
-      (x) =>
-        x.number === secured.number &&
-        yearOf(x.openedAt) === yearOf(secured.openedAt) &&
-        compact(x.importOrigin || x.secretaria) === source
-    );
-    const sameNumberOtherYear =
-      !sameNumberYear &&
-      candidates.find(
-        (x) => x.number === secured.number && compact(x.importOrigin || x.secretaria) === source
-      );
-    const verySimilar =
-      !sameNumberYear &&
-      candidates.find(
-        (x) =>
-          compact(x.importOrigin || x.secretaria) === source &&
-          x.openedAt === secured.openedAt &&
-          compact(x.unidade) === compact(secured.unidade) &&
-          compact(x.serviceType) === compact(secured.serviceType) &&
-          compact(x.description) === compact(secured.description)
-      );
-    const duplicate = sameNumberYear || sameNumberOtherYear || verySimilar;
-    if (duplicate) {
-      const duplicateYear = yearOf(duplicate.openedAt);
-      const currentYear = yearOf(secured.openedAt);
-      const reason = sameNumberYear
-        ? `Já existe a O.S. ${secured.number}/${currentYear} nesta mesma origem.`
-        : sameNumberOtherYear
-          ? `O número ${secured.number} já aparece em ${duplicateYear} nesta mesma origem.`
-          : 'Já existe uma O.S. muito parecida nesta mesma origem.';
-      if (!confirm(`Atenção: possível O.S. duplicada.\n\n${reason}\n\nDeseja salvar mesmo assim?`))
-        return;
-    }
     const before = orders.find((x) => x.id === secured.id);
+    const ruleError = statusChangeError(before, secured, isAdmin);
+    if (ruleError) {
+      notifyError(ruleError);
+      return;
+    }
+    const duplicate = duplicateWarning(secured, orders);
+    if (
+      duplicate &&
+      !confirm(`Atenção: possível O.S. duplicada.\n\n${duplicate}\n\nDeseja salvar mesmo assim?`)
+    )
+      return;
     const updated = recalcOverdue(withAutoAudit(before, secured, session.name));
     const saved = await persistOrderChange((previous) =>
-      exists ? previous.map((x) => (x.id === updated.id ? updated : x)) : [updated, ...previous]
+      before ? previous.map((x) => (x.id === updated.id ? updated : x)) : [updated, ...previous]
     );
     if (saved) {
       setSelected(updated.id);
@@ -536,18 +492,19 @@ export default function App() {
     }
   };
   const remove = async (id: number) => {
-    if (!isAdmin) return alert('Somente Admin pode excluir uma O.S.');
+    if (!isAdmin) return notifyError('Somente Admin pode excluir uma O.S.');
     const saved = await persistOrderChange((previous) => previous.filter((o) => o.id !== id));
     if (saved) goDashboard();
   };
   const signout = () => {
     logout();
+    if (desktop) setOrders([]);
     setSession(null);
   };
   const openOrder = (id: number) => {
     const allowed = accessibleOrders.some((o) => o.id === id);
     if (!allowed) {
-      alert('Você não tem acesso a esta O.S.');
+      notifyError('Você não tem acesso a esta O.S.');
       return;
     }
     setSelected(id);
@@ -572,12 +529,22 @@ export default function App() {
         </div>
       </header>
       <div className="app-shell">
-        <aside className="sidebar">
+        <aside className={`sidebar${menuOpen ? ' is-open' : ''}`}>
           <div className="side-heading">
             <strong>S.O.S</strong>
             <span>Gestão de obras e manutenções</span>
           </div>
-          <nav>
+          <button
+            type="button"
+            className="menu-toggle"
+            aria-expanded={menuOpen}
+            aria-controls="main-nav"
+            onClick={() => setMenuOpen((open) => !open)}
+          >
+            {menuOpen ? <X size={18} aria-hidden="true" /> : <Menu size={18} aria-hidden="true" />}
+            {menuOpen ? 'Fechar menu' : 'Menu'}
+          </button>
+          <nav id="main-nav" aria-label="Menu principal">
             <button
               className={view === 'dashboard' && !selected ? 'active' : ''}
               onClick={goDashboard}
@@ -715,10 +682,11 @@ export default function App() {
           </button>
         </aside>
         <main className="main">
+          {loadingOrders && <p className="hint">Carregando O.S. do banco de dados…</p>}
           {view === 'works' ? (
             <Works isAdmin={isAdmin} />
           ) : view === 'import' && isAdmin ? (
-            <Suspense fallback={<p className="hint">Carregando...</p>}>
+            <Suspense fallback={<p className="hint">Carregando…</p>}>
               <ImportSpreadsheet orders={orders} onImport={importSpreadsheetOrders} />
             </Suspense>
           ) : view === 'audit' && isAdmin ? (
@@ -752,6 +720,7 @@ export default function App() {
               number={0}
               onCancel={goDashboard}
               onSave={saveForm}
+              canReopen={isAdmin}
             />
           ) : view === 'edit' && current ? (
             <WorkOrderForm
@@ -760,6 +729,7 @@ export default function App() {
               number={current.number}
               onCancel={() => setView('dashboard')}
               onSave={saveForm}
+              canReopen={isAdmin}
             />
           ) : current ? (
             <WorkOrderDetail

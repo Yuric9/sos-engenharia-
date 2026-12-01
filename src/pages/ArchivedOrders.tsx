@@ -1,6 +1,8 @@
 import { useMemo, useState } from 'react';
 import { Archive, Search, ChevronRight } from 'lucide-react';
 import { WorkOrder } from '../types';
+import { RowOpenButton, ShowMore, useShowMore } from '../components/ui';
+import { statusLabel } from '../lib/labels';
 
 export default function ArchivedOrders({
   orders,
@@ -48,6 +50,7 @@ export default function ArchivedOrders({
         }),
     [orders, q, year, origin]
   );
+  const page = useShowMore(archived);
   return (
     <>
       <header className="topbar">
@@ -79,9 +82,10 @@ export default function ArchivedOrders({
           <div className="search">
             <Search size={17} />
             <input
+              aria-label="Buscar O.S. arquivadas"
               value={q}
               onChange={(e) => setQ(e.target.value)}
-              placeholder="Número, origem, unidade, serviço..."
+              placeholder="Número, origem, unidade, serviço…"
             />
           </div>
         </div>
@@ -90,11 +94,17 @@ export default function ArchivedOrders({
             Todos os anos
           </button>
           {years.map((y) => (
-            <button key={y} className={year === y ? 'selected' : ''} onClick={() => setYear(y)}>
+            <button
+              key={y}
+              className={year === y ? 'selected' : ''}
+              aria-pressed={year === y}
+              onClick={() => setYear(y)}
+            >
               {y}
             </button>
           ))}
           <select
+            aria-label="Filtrar por origem"
             value={origin}
             onChange={(e) => setOrigin(e.target.value)}
             style={{ padding: '7px 11px', border: '1px solid #cddbd1', borderRadius: 999 }}
@@ -127,12 +137,14 @@ export default function ArchivedOrders({
                   </td>
                 </tr>
               ) : (
-                archived.map((os) => (
+                page.shown.map((os) => (
                   <tr key={os.id} onClick={() => onOpen(os.id)}>
                     <td>
-                      <b>
-                        #{os.number}/{yearOf(os)}
-                      </b>
+                      <RowOpenButton label={`Abrir O.S. ${os.number}`} onOpen={() => onOpen(os.id)}>
+                        <b>
+                          #{os.number}/{yearOf(os)}
+                        </b>
+                      </RowOpenButton>
                     </td>
                     <td>
                       {os.openedAt
@@ -151,7 +163,7 @@ export default function ArchivedOrders({
                     <td>{os.team}</td>
                     <td>
                       <span className={`status s-${os.status.toLowerCase()}`}>
-                        {os.status.replaceAll('_', ' ')}
+                        {statusLabel(os.status)}
                       </span>
                       <span className="sub">Arquivada</span>
                     </td>
@@ -163,6 +175,7 @@ export default function ArchivedOrders({
               )}
             </tbody>
           </table>
+          <ShowMore total={page.total} hidden={page.hidden} onShowMore={page.showMore} />
         </div>
       </section>
     </>

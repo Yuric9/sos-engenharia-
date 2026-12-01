@@ -1,7 +1,9 @@
 import { useMemo, useState } from 'react';
 import { BarChart3, Search, Printer, Clock3, MessageSquareText, X, Copy } from 'lucide-react';
 import { WorkOrder } from '../types';
-import { Button } from '../components/ui';
+import { Button, RowOpenButton, ShowMore, useShowMore } from '../components/ui';
+import { notifyError, notifySuccess } from '../lib/notify';
+import { statusLabel } from '../lib/labels';
 
 const monthLabels = [
   'Todos',
@@ -201,7 +203,7 @@ export default function Reports({
   };
   const openBulkCharge = () => {
     if (!chargeCandidates.length) {
-      alert('Não há O.S. ativas em atraso para os filtros selecionados.');
+      notifyError('Não há O.S. ativas em atraso para os filtros selecionados.');
       return;
     }
     setChargeDraft(buildBulkCharge());
@@ -215,11 +217,11 @@ export default function Reports({
         chargeContext
       );
       if (saved) {
-        alert(`Cobrança copiada e registrada em ${chargeCandidates.length} O.S.`);
+        notifySuccess(`Cobrança copiada e registrada em ${chargeCandidates.length} O.S.`);
         setChargeOpen(false);
-      } else alert('A mensagem foi copiada, mas o histórico não pôde ser salvo.');
+      } else notifyError('A mensagem foi copiada, mas o histórico não pôde ser salvo.');
     } catch {
-      alert('Não foi possível copiar a cobrança para a área de transferência.');
+      notifyError('Não foi possível copiar a cobrança para a área de transferência.');
     }
   };
 
@@ -283,6 +285,14 @@ export default function Reports({
       <Icon size={22} />
     </button>
   );
+  const detailedSorted = useMemo(
+    () =>
+      detailed
+        .slice()
+        .sort((a, b) => b.number - a.number || (b.openedAt || '').localeCompare(a.openedAt || '')),
+    [detailed]
+  );
+  const page = useShowMore(detailedSorted);
   const GroupTable = ({
     title,
     rows,
@@ -384,6 +394,7 @@ export default function Reports({
         </div>
         <div className="filters" style={{ alignItems: 'center', gap: 10, flexWrap: 'wrap' }}>
           <select
+            aria-label="Ano"
             value={year}
             onChange={(e) => {
               setYear(Number(e.target.value));
@@ -398,6 +409,7 @@ export default function Reports({
             ))}
           </select>
           <select
+            aria-label="Mês"
             value={month}
             onChange={(e) => {
               setMonth(Number(e.target.value));
@@ -412,6 +424,7 @@ export default function Reports({
             ))}
           </select>
           <select
+            aria-label="Situação"
             value={status}
             onChange={(e) => {
               setStatus(e.target.value);
@@ -431,13 +444,14 @@ export default function Reports({
           <div className="search">
             <Search size={17} />
             <input
+              aria-label="Buscar no relatório"
               value={q}
               onChange={(e) => {
                 setQ(e.target.value);
                 setDrill(null);
                 setChargeOpen(false);
               }}
-              placeholder="Número, secretaria, unidade, serviço..."
+              placeholder="Número, secretaria, unidade, serviço…"
             />
           </div>
         </div>
@@ -520,6 +534,7 @@ export default function Reports({
             <b>Período:</b> {monthLong[month]} de {year}
           </span>
           <select
+            aria-label="Equipe ou empresa da cobrança"
             value={chargeTeam}
             onChange={(e) => {
               setChargeTeam(e.target.value);
@@ -564,6 +579,7 @@ export default function Reports({
               </button>
             </div>
             <textarea
+              aria-label="Texto da cobrança"
               value={chargeDraft}
               onChange={(e) => setChargeDraft(e.target.value)}
               rows={Math.min(18, 8 + chargeCandidates.length)}
@@ -636,40 +652,36 @@ export default function Reports({
               </tr>
             </thead>
             <tbody>
-              {detailed
-                .slice()
-                .sort(
-                  (a, b) =>
-                    b.number - a.number || (b.openedAt || '').localeCompare(a.openedAt || '')
-                )
-                .map((os) => (
-                  <tr key={os.id} onClick={() => onOpen(os.id)} style={{ cursor: 'pointer' }}>
-                    <td>
+              {page.shown.map((os) => (
+                <tr key={os.id} onClick={() => onOpen(os.id)} style={{ cursor: 'pointer' }}>
+                  <td>
+                    <RowOpenButton label={`Abrir O.S. ${os.number}`} onOpen={() => onOpen(os.id)}>
                       <b>#{os.number}</b>
-                    </td>
-                    <td>{fmt(os.openedAt)}</td>
-                    <td>
-                      <b>{os.secretaria}</b>
-                      <span className="sub">{os.unidade}</span>
-                    </td>
-                    <td>
-                      <b>{os.serviceType}</b>
-                      <span className="sub clamp">{os.description}</span>
-                    </td>
-                    <td>{os.team}</td>
-                    <td>
-                      {fmt(os.deadline)}
-                      {os.overdueDays > 0 && <span className="overdue">{os.overdueDays} dias</span>}
-                    </td>
-                    <td>
-                      <span className={`status s-${os.status.toLowerCase()}`}>
-                        {os.status.replaceAll('_', ' ')}
-                      </span>
-                      {os.archived && <span className="sub">Arquivada</span>}
-                    </td>
-                    <td>{(os.history || []).filter((h) => h.kind === 'MENSAGEM').length}</td>
-                  </tr>
-                ))}
+                    </RowOpenButton>
+                  </td>
+                  <td>{fmt(os.openedAt)}</td>
+                  <td>
+                    <b>{os.secretaria}</b>
+                    <span className="sub">{os.unidade}</span>
+                  </td>
+                  <td>
+                    <b>{os.serviceType}</b>
+                    <span className="sub clamp">{os.description}</span>
+                  </td>
+                  <td>{os.team}</td>
+                  <td>
+                    {fmt(os.deadline)}
+                    {os.overdueDays > 0 && <span className="overdue">{os.overdueDays} dias</span>}
+                  </td>
+                  <td>
+                    <span className={`status s-${os.status.toLowerCase()}`}>
+                      {statusLabel(os.status)}
+                    </span>
+                    {os.archived && <span className="sub">Arquivada</span>}
+                  </td>
+                  <td>{(os.history || []).filter((h) => h.kind === 'MENSAGEM').length}</td>
+                </tr>
+              ))}
               {detailed.length === 0 && (
                 <tr>
                   <td colSpan={8} style={{ textAlign: 'center', padding: 28 }}>
@@ -679,6 +691,7 @@ export default function Reports({
               )}
             </tbody>
           </table>
+          <ShowMore total={page.total} hidden={page.hidden} onShowMore={page.showMore} />
         </div>
       </section>
     </>

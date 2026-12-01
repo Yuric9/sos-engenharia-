@@ -91,7 +91,11 @@ pub fn require_admin() -> Result<Session, String> {
 /// sobre a secretaria, e a comparação ignora acentos e maiúsculas.
 pub fn order_scope(order: &Value) -> Scope {
     let text = |key: &str| order.get(key).and_then(Value::as_str).unwrap_or("").trim();
-    let source = if text("importOrigin").is_empty() { text("secretaria") } else { text("importOrigin") };
+    let source = if text("importOrigin").is_empty() {
+        text("secretaria")
+    } else {
+        text("importOrigin")
+    };
     let plain = strip_accents(&source.to_lowercase());
     if plain.contains("saude") {
         Scope::Saude
@@ -118,13 +122,39 @@ fn strip_accents(text: &str) -> String {
         .collect()
 }
 
-/// Operador só grava O.S. da própria área (antes e depois da alteração).
-pub fn can_write_order(session: &Session, before: Option<&Value>, after: &Value) -> bool {
-    if session.sees_all() {
-        return true;
+/// Admin e Gabinete veem todas as O.S.; os demais operadores só as da própria área.
+pub fn can_read_order(session: &Session, order: &Value) -> bool {
+    session.sees_all() || order_scope(order) == session.scope
+}
+
+/// Status que encerram a O.S.: depois deles, só o Admin pode mudar o status de novo.
+const CLOSED_STATUSES: &[&str] = &["CONCLUIDA", "CANCELADA"];
+
+fn status_of(order: &Value) -> &str {
+    order.get("status").and_then(Value::as_str).unwrap_or("")
+}
+
+/// Regras de gravação de uma O.S. (mesmas de `docs/LOGICA-SISTEMA.md`):
+/// - operador só grava O.S. da própria área, antes e depois da alteração;
+/// - O.S. concluída ou cancelada só é reaberta (muda de status) pelo Admin;
+/// - ao paralisar uma O.S. é obrigatório informar o motivo (`pauseReason`).
+pub fn check_order_write(session: &Session, before: Option<&Value>, after: &Value) -> Result<(), String> {
+    let readable = |order: &Value| can_read_order(session, order);
+    if !readable(after) || before.is_some_and(|b| !readable(b)) {
+        return Err("Você não tem acesso a esta O.S.".into());
     }
-    let same_scope = |order: &Value| order_scope(order) == session.scope;
-    same_scope(after) && before.map_or(true, same_scope)
+    let new_status = status_of(after);
+    if let Some(previous) = before.map(status_of) {
+        if CLOSED_STATUSES.contains(&previous) && previous != new_status && !session.is_admin() {
+            return Err("Somente o Admin pode reabrir uma O.S. concluída ou cancelada.".into());
+        }
+    }
+    let became_paused = new_status == "PARALISADA" && before.map_or(true, |b| status_of(b) != "PARALISADA");
+    let reason = after.get("pauseReason").and_then(Value::as_str).unwrap_or("").trim();
+    if became_paused && reason.is_empty() {
+        return Err("Informe o motivo da paralisação.".into());
+    }
+    Ok(())
 }
 
 #[derive(Debug, PartialEq, Eq, Serialize)]
@@ -147,8 +177,13 @@ pub fn evaluate_login(
         u.get("active").and_then(Value::as_bool).unwrap_or(false)
             && u.get("login").and_then(Value::as_str).map(|l| l.to_lowercase()) == Some(wanted.clone())
     });
-    let invalid = LoginResult { user: None, reason: Some("INVALID") };
-    let Some(user) = found else { return (invalid, None, false) };
+    let invalid = LoginResult {
+        user: None,
+        reason: Some("INVALID"),
+    };
+    let Some(user) = found else {
+        return (invalid, None, false);
+    };
 
     let locked_until = user
         .get("lockedUntil")
@@ -156,7 +191,14 @@ pub fn evaluate_login(
         .and_then(|s| DateTime::parse_from_rfc3339(s).ok())
         .map(|d| d.with_timezone(&Utc));
     if locked_until.is_some_and(|until| until > now) {
-        return (LoginResult { user: None, reason: Some("LOCKED") }, None, false);
+        return (
+            LoginResult {
+                user: None,
+                reason: Some("LOCKED"),
+            },
+            None,
+            false,
+        );
     }
 
     let hash = user.get("passwordHash").and_then(Value::as_str).unwrap_or("");
@@ -174,20 +216,33 @@ pub fn evaluate_login(
         obj.insert(
             "lockedUntil".into(),
             if locked {
-                Value::from((now + Duration::minutes(LOCK_MINUTES)).to_rfc3339_opts(chrono::SecondsFormat::Millis, true))
+                Value::from(
+                    (now + Duration::minutes(LOCK_MINUTES)).to_rfc3339_opts(chrono::SecondsFormat::Millis, true),
+                )
             } else {
                 Value::Null
             },
         );
         let reason = if locked { "LOCKED" } else { "INVALID" };
-        return (LoginResult { user: None, reason: Some(reason) }, None, true);
+        return (
+            LoginResult {
+                user: None,
+                reason: Some(reason),
+            },
+            None,
+            true,
+        );
     }
 
     obj.insert("failedAttempts".into(), Value::from(0));
     obj.insert("lockedUntil".into(), Value::Null);
     let session = Session {
         user_id: obj.get("id").and_then(Value::as_i64).unwrap_or(0),
-        role: if obj.get("role").and_then(Value::as_str) == Some("ADMIN") { Role::Admin } else { Role::Operador },
+        role: if obj.get("role").and_then(Value::as_str) == Some("ADMIN") {
+            Role::Admin
+        } else {
+            Role::Operador
+        },
         scope: Scope::from_user(obj.get("scope").and_then(Value::as_str)),
     };
     let mut public = user.clone();
@@ -195,7 +250,14 @@ pub fn evaluate_login(
         fields.remove("passwordHash");
         fields.remove("passwordSalt");
     }
-    (LoginResult { user: Some(public), reason: None }, Some(session), true)
+    (
+        LoginResult {
+            user: Some(public),
+            reason: None,
+        },
+        Some(session),
+        true,
+    )
 }
 
 pub fn verify_password(password: &str, salt_hex: &str, hash_hex: &str) -> bool {
@@ -205,14 +267,21 @@ pub fn verify_password(password: &str, salt_hex: &str, hash_hex: &str) -> bool {
     let candidate: String = derived.iter().map(|b| format!("{b:02x}")).collect();
     // Comparação em tempo constante para não vazar quantos caracteres conferem.
     candidate.len() == hash_hex.len()
-        && candidate.bytes().zip(hash_hex.bytes()).fold(0u8, |acc, (a, b)| acc | (a ^ b)) == 0
+        && candidate
+            .bytes()
+            .zip(hash_hex.bytes())
+            .fold(0u8, |acc, (a, b)| acc | (a ^ b))
+            == 0
 }
 
 fn decode_hex(hex: &str) -> Option<Vec<u8>> {
     if hex.len() % 2 != 0 {
         return None;
     }
-    (0..hex.len()).step_by(2).map(|i| u8::from_str_radix(&hex[i..i + 2], 16).ok()).collect()
+    (0..hex.len())
+        .step_by(2)
+        .map(|i| u8::from_str_radix(&hex[i..i + 2], 16).ok())
+        .collect()
 }
 
 /// Faz o login usando os usuários gravados no SQLite e abre a sessão do backend.
@@ -270,7 +339,14 @@ mod tests {
         let (result, session, _) = evaluate_login(&mut list, " ADMIN ", "senha-segura", Utc::now());
         let user = result.user.expect("usuário");
         assert!(user.get("passwordHash").is_none() && user.get("passwordSalt").is_none());
-        assert_eq!(session, Some(Session { user_id: 7, role: Role::Admin, scope: Scope::Executivo }));
+        assert_eq!(
+            session,
+            Some(Session {
+                user_id: 7,
+                role: Role::Admin,
+                scope: Scope::Executivo
+            })
+        );
     }
 
     #[test]
@@ -281,7 +357,10 @@ mod tests {
             assert_eq!(evaluate_login(&mut list, "admin", "x", now).0.reason, Some("INVALID"));
         }
         assert_eq!(evaluate_login(&mut list, "admin", "x", now).0.reason, Some("LOCKED"));
-        assert_eq!(evaluate_login(&mut list, "admin", "senha-segura", now).0.reason, Some("LOCKED"));
+        assert_eq!(
+            evaluate_login(&mut list, "admin", "senha-segura", now).0.reason,
+            Some("LOCKED")
+        );
         let later = now + Duration::minutes(16);
         assert!(evaluate_login(&mut list, "admin", "senha-segura", later).1.is_some());
     }
@@ -290,26 +369,83 @@ mod tests {
     fn usuario_inativo_nao_entra() {
         let mut list = users();
         list[0]["active"] = json!(false);
-        assert!(evaluate_login(&mut list, "admin", "senha-segura", Utc::now()).1.is_none());
+        assert!(evaluate_login(&mut list, "admin", "senha-segura", Utc::now())
+            .1
+            .is_none());
     }
 
     #[test]
     fn classifica_area_da_os() {
         assert_eq!(order_scope(&json!({"secretaria": "Secretaria de SAÚDE"})), Scope::Saude);
         assert_eq!(order_scope(&json!({"secretaria": "Educação"})), Scope::Educacao);
-        assert_eq!(order_scope(&json!({"secretaria": "Saúde", "importOrigin": "Executivo"})), Scope::Executivo);
-        assert_eq!(order_scope(&json!({"secretaria": "Gabinete do Prefeito"})), Scope::Gabinete);
+        assert_eq!(
+            order_scope(&json!({"secretaria": "Saúde", "importOrigin": "Executivo"})),
+            Scope::Executivo
+        );
+        assert_eq!(
+            order_scope(&json!({"secretaria": "Gabinete do Prefeito"})),
+            Scope::Gabinete
+        );
+    }
+
+    fn operador(scope: Scope) -> Session {
+        Session {
+            user_id: 2,
+            role: Role::Operador,
+            scope,
+        }
+    }
+    fn admin() -> Session {
+        Session {
+            user_id: 1,
+            role: Role::Admin,
+            scope: Scope::Executivo,
+        }
     }
 
     #[test]
     fn operador_so_grava_a_propria_area() {
-        let saude = Session { user_id: 2, role: Role::Operador, scope: Scope::Saude };
-        let os_saude = json!({"secretaria": "Saúde"});
+        let saude = operador(Scope::Saude);
+        let os_saude = json!({"secretaria": "Saúde", "status": "ABERTA"});
+        let os_educacao = json!({"secretaria": "Educação", "status": "ABERTA"});
+        assert!(check_order_write(&saude, None, &os_saude).is_ok());
+        assert!(check_order_write(&saude, None, &os_educacao).is_err());
+        assert!(check_order_write(&saude, Some(&os_educacao), &os_saude).is_err());
+        assert!(check_order_write(&operador(Scope::Gabinete), None, &os_educacao).is_ok());
+    }
+
+    #[test]
+    fn operador_so_le_a_propria_area() {
         let os_educacao = json!({"secretaria": "Educação"});
-        assert!(can_write_order(&saude, None, &os_saude));
-        assert!(!can_write_order(&saude, None, &os_educacao));
-        assert!(!can_write_order(&saude, Some(&os_educacao), &os_saude));
-        let gabinete = Session { user_id: 3, role: Role::Operador, scope: Scope::Gabinete };
-        assert!(can_write_order(&gabinete, None, &os_educacao));
+        assert!(!can_read_order(&operador(Scope::Saude), &os_educacao));
+        assert!(can_read_order(&operador(Scope::Educacao), &os_educacao));
+        assert!(can_read_order(&operador(Scope::Gabinete), &os_educacao));
+        assert!(can_read_order(&admin(), &os_educacao));
+    }
+
+    #[test]
+    fn so_admin_reabre_os_encerrada() {
+        let concluida = json!({"secretaria": "Saúde", "status": "CONCLUIDA"});
+        let reaberta = json!({"secretaria": "Saúde", "status": "EM_ANDAMENTO"});
+        let editada = json!({"secretaria": "Saúde", "status": "CONCLUIDA", "observations": "ok"});
+        let err = check_order_write(&operador(Scope::Saude), Some(&concluida), &reaberta).unwrap_err();
+        assert!(err.contains("Admin"));
+        assert!(check_order_write(&operador(Scope::Gabinete), Some(&concluida), &reaberta).is_err());
+        assert!(check_order_write(&admin(), Some(&concluida), &reaberta).is_ok());
+        // editar outros campos sem mudar o status continua permitido
+        assert!(check_order_write(&operador(Scope::Saude), Some(&concluida), &editada).is_ok());
+    }
+
+    #[test]
+    fn paralisacao_exige_motivo() {
+        let aberta = json!({"secretaria": "Saúde", "status": "ABERTA"});
+        let sem_motivo = json!({"secretaria": "Saúde", "status": "PARALISADA", "pauseReason": "  "});
+        let com_motivo = json!({"secretaria": "Saúde", "status": "PARALISADA", "pauseReason": "Falta de material"});
+        let err = check_order_write(&admin(), Some(&aberta), &sem_motivo).unwrap_err();
+        assert!(err.contains("motivo"));
+        assert!(check_order_write(&admin(), None, &sem_motivo).is_err());
+        assert!(check_order_write(&admin(), Some(&aberta), &com_motivo).is_ok());
+        // O.S. antigas que já estavam paralisadas sem motivo continuam editáveis
+        assert!(check_order_write(&admin(), Some(&sem_motivo), &sem_motivo).is_ok());
     }
 }

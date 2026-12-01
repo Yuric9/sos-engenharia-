@@ -83,7 +83,7 @@ export default function Auditoria() {
             <SearchInput
               value={search}
               onChange={(e) => setSearch(e.target.value)}
-              placeholder="Usuário, número da O.S., nome do cadastro..."
+              placeholder="Usuário, número da O.S., nome do cadastro…"
             />
           </div>
           <div className="filters">
@@ -118,7 +118,24 @@ export default function Auditoria() {
                   return (
                     <Fragment key={entry.id}>
                       <tr onClick={() => setOpen(expanded ? null : entry.id)}>
-                        <td>{expanded ? <ChevronDown size={16} /> : <ChevronRight size={16} />}</td>
+                        <td>
+                          <button
+                            type="button"
+                            className="row-open"
+                            aria-expanded={expanded}
+                            aria-label={expanded ? 'Ocultar detalhes' : 'Ver detalhes'}
+                            onClick={(e) => {
+                              e.stopPropagation();
+                              setOpen(expanded ? null : entry.id);
+                            }}
+                          >
+                            {expanded ? (
+                              <ChevronDown size={16} aria-hidden="true" />
+                            ) : (
+                              <ChevronRight size={16} aria-hidden="true" />
+                            )}
+                          </button>
+                        </td>
                         <td>{formatAuditDate(entry.at)}</td>
                         <td>
                           {entry.userName || (entry.userId ? `Usuário #${entry.userId}` : '—')}
@@ -174,7 +191,7 @@ export default function Auditoria() {
           {hasMore && (
             <div style={{ padding: 18 }}>
               <Button onClick={() => load(entries.length)} disabled={loading}>
-                {loading ? 'Carregando...' : 'Carregar mais'}
+                {loading ? 'Carregando…' : 'Carregar mais'}
               </Button>
             </div>
           )}

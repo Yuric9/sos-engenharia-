@@ -75,8 +75,23 @@ if (!db.includes('with_extension') || !db.includes('fs::rename'))
 const tauriLib = readCode('src-tauri/src/lib.rs');
 for (const token of ['open_attachment', 'backup_self_test'])
   if (!tauriLib.includes(token)) failures.push(`lib.rs: comando Tauri esperado ausente: ${token}`);
-if (!tauriLib.includes('Component::Normal'))
-  failures.push('lib.rs: abertura externa sem validação de caminho detectada');
+// Todos os comandos de anexo passam pela checagem de permissão do database.rs.
+for (const token of [
+  'save_attachment_checked',
+  'read_attachment_checked',
+  'delete_attachment_checked',
+  'open_attachment_checked',
+])
+  if (!tauriLib.includes(token) || !db.includes(`fn ${token}`))
+    failures.push(`lib.rs/database.rs: anexo sem checagem de permissão: ${token}`);
+if (!/fnload_orders\(\)[^}]*require_login/.test(tauriLib))
+  failures.push('lib.rs: load_orders precisa exigir login');
+if (!tauriLib.includes('load_snapshot_public'))
+  failures.push('lib.rs: load_snapshot não pode devolver hash de senha para a tela');
+const sessionRs = readCode('src-tauri/src/session.rs');
+for (const token of ['check_order_write', 'CLOSED_STATUSES', 'pauseReason'])
+  if (!sessionRs.includes(token))
+    failures.push(`session.rs: regra de gravação de O.S. ausente: ${token}`);
 const backupVerify = readCode('src-tauri/src/backup_verify.rs');
 for (const token of ['work_order_records', '.restore-self-test', 'backup_now', 'count_files'])
   if (!backupVerify.includes(token))
@@ -116,9 +131,13 @@ for (const guard of [
   if (!app.includes(guard))
     failures.push(`App.tsx: proteção administrativa esperada ausente: ${guard}`);
 }
-for (const token of ['withAutoAudit', 'IMPORTACAO', 'O.S. arquivada', 'O.S. restaurada'])
+for (const token of ['withAutoAudit', 'IMPORTACAO', 'statusChangeError'])
   if (!app.includes(token))
     failures.push(`App.tsx: histórico/auditoria esperado ausente: ${token}`);
+const rules = readCode('src/lib/orderRules.ts');
+for (const token of ['O.S. arquivada', 'O.S. restaurada', 'Informe o motivo da paralisação'])
+  if (!rules.includes(token))
+    failures.push(`orderRules.ts: histórico/regra esperada ausente: ${token}`);
 
 const storage = readCode('src/lib/storage.ts');
 if (!storage.includes("os.attended||['ATENDIDA','CONCLUIDA','CANCELADA']"))
@@ -140,7 +159,15 @@ for (const token of [
 ])
   if (!detail.includes(token)) failures.push(`WorkOrderDetail: recurso esperado ausente: ${token}`);
 
-const works = readCode('src/pages/Works.tsx');
+// O módulo Obras fica em src/pages/Works.tsx e nos componentes de src/pages/works/.
+const works = new Code(
+  [
+    'src/pages/Works.tsx',
+    ...fs.readdirSync(path.join(root, 'src/pages/works')).map((f) => `src/pages/works/${f}`),
+  ]
+    .map((file) => squash(fs.readFileSync(path.join(root, file), 'utf8')))
+    .join('\n')
+);
 for (const obsolete of [
   'processNumber',
   'procurementMode',

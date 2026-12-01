@@ -27,7 +27,11 @@ const ENTITIES: &[&str] = &["WORK_ORDER", "USER", "CATALOG", "AUTH"];
 pub const MAX_LIMIT: i64 = 200;
 
 fn text<'a>(value: Option<&'a Value>, key: &str) -> &'a str {
-    value.and_then(|v| v.get(key)).and_then(Value::as_str).unwrap_or("").trim()
+    value
+        .and_then(|v| v.get(key))
+        .and_then(Value::as_str)
+        .unwrap_or("")
+        .trim()
 }
 
 fn label_for(entity: &str, entity_id: Option<i64>, before: Option<&Value>, after: Option<&Value>) -> String {
@@ -45,7 +49,11 @@ fn label_for(entity: &str, entity_id: Option<i64>, before: Option<&Value>, after
         }
         "USER" => {
             let (name, login) = (text(source, "name"), text(source, "login"));
-            if login.is_empty() { name.to_string() } else { format!("{name} ({login})") }
+            if login.is_empty() {
+                name.to_string()
+            } else {
+                format!("{name} ({login})")
+            }
         }
         "CATALOG" => format!("{}: {}", text(source, "tipo"), text(source, "name")),
         "AUTH" => text(source, "login").to_string(),
@@ -63,7 +71,10 @@ pub fn query(
     offset: i64,
 ) -> Result<Vec<AuditEntry>, String> {
     let entity = entity.filter(|e| ENTITIES.contains(e));
-    let pattern = search.map(str::trim).filter(|s| !s.is_empty()).map(|s| format!("%{s}%"));
+    let pattern = search
+        .map(str::trim)
+        .filter(|s| !s.is_empty())
+        .map(|s| format!("%{s}%"));
     let mut stmt = conn
         .prepare(
             "SELECT a.id,a.created_at,a.user_id,u.name,a.action,a.entity_type,a.entity_id,a.machine,a.before_json,a.after_json
@@ -75,20 +86,23 @@ pub fn query(
         )
         .map_err(|e| e.to_string())?;
     let rows = stmt
-        .query_map(params![entity, pattern, limit.clamp(1, MAX_LIMIT), offset.max(0)], |r| {
-            Ok((
-                r.get::<_, i64>(0)?,
-                r.get::<_, String>(1)?,
-                r.get::<_, Option<i64>>(2)?,
-                r.get::<_, Option<String>>(3)?,
-                r.get::<_, String>(4)?,
-                r.get::<_, String>(5)?,
-                r.get::<_, Option<i64>>(6)?,
-                r.get::<_, Option<String>>(7)?,
-                r.get::<_, Option<String>>(8)?,
-                r.get::<_, Option<String>>(9)?,
-            ))
-        })
+        .query_map(
+            params![entity, pattern, limit.clamp(1, MAX_LIMIT), offset.max(0)],
+            |r| {
+                Ok((
+                    r.get::<_, i64>(0)?,
+                    r.get::<_, String>(1)?,
+                    r.get::<_, Option<i64>>(2)?,
+                    r.get::<_, Option<String>>(3)?,
+                    r.get::<_, String>(4)?,
+                    r.get::<_, String>(5)?,
+                    r.get::<_, Option<i64>>(6)?,
+                    r.get::<_, Option<String>>(7)?,
+                    r.get::<_, Option<String>>(8)?,
+                    r.get::<_, Option<String>>(9)?,
+                ))
+            },
+        )
         .map_err(|e| e.to_string())?;
     let parse = |raw: Option<String>| raw.and_then(|s| serde_json::from_str::<Value>(&s).ok());
     let mut out = Vec::new();
@@ -98,7 +112,19 @@ pub fn query(
         let (before, after) = (parse(before), parse(after));
         let label = label_for(&entity, entity_id, before.as_ref(), after.as_ref());
         let machine = machine.filter(|m| !m.is_empty());
-        out.push(AuditEntry { id, at, user_id, user_name, action, entity, entity_id, label, machine, before, after });
+        out.push(AuditEntry {
+            id,
+            at,
+            user_id,
+            user_name,
+            action,
+            entity,
+            entity_id,
+            label,
+            machine,
+            before,
+            after,
+        });
     }
     Ok(out)
 }
@@ -117,8 +143,11 @@ mod tests {
         ] {
             conn.execute_batch(sql).unwrap();
         }
-        conn.execute("INSERT INTO user_accounts(position,id,name,login,role) VALUES(0,7,'Maria','maria','ADMIN')", [])
-            .unwrap();
+        conn.execute(
+            "INSERT INTO user_accounts(position,id,name,login,role) VALUES(0,7,'Maria','maria','ADMIN')",
+            [],
+        )
+        .unwrap();
         let add = |user: Option<i64>, action: &str, entity: &str, id: Option<i64>, after: Value| {
             conn.execute(
                 "INSERT INTO audit_logs(user_id,action,entity_type,entity_id,after_json) VALUES(?1,?2,?3,?4,?5)",
@@ -126,9 +155,21 @@ mod tests {
             )
             .unwrap();
         };
-        add(Some(7), "CREATE", "WORK_ORDER", Some(1), json!({"number": 42, "secretaria": "Saúde"}));
+        add(
+            Some(7),
+            "CREATE",
+            "WORK_ORDER",
+            Some(1),
+            json!({"number": 42, "secretaria": "Saúde"}),
+        );
         add(None, "LOGIN_FAIL", "AUTH", None, json!({"login": "joao"}));
-        add(Some(7), "UPDATE", "CATALOG", Some(3), json!({"tipo": "materiais", "name": "Cimento"}));
+        add(
+            Some(7),
+            "UPDATE",
+            "CATALOG",
+            Some(3),
+            json!({"tipo": "materiais", "name": "Cimento"}),
+        );
         add(Some(7), "IMPORT", "WORK_ORDER", None, Value::Null);
         conn
     }

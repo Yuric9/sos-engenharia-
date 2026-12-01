@@ -54,6 +54,8 @@ export interface WorkOrder {
   estimatedAmount: number;
   estimatedUnit: 'HORAS' | 'DIARIAS';
   status: StatusOS;
+  /** Obrigatório quando a O.S. passa para PARALISADA. */
+  pauseReason?: string;
   progress: number;
   attended: boolean;
   archived: boolean;

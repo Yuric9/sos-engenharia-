@@ -69,8 +69,13 @@ export function loadUsers(): AppUser[] {
   return [];
 }
 
+/**
+ * Guarda a cópia local dos usuários. No desktop quem confere a senha é o Rust, então hash e
+ * salt nunca ficam no navegador; na versão web eles são necessários para o login local.
+ */
 export function saveUsers(v: AppUser[]): boolean {
   try {
+    const desktop = isDesktopMode();
     const clean = v.map(
       ({
         id,
@@ -90,8 +95,8 @@ export function saveUsers(v: AppUser[]): boolean {
         role,
         scope,
         active,
-        passwordHash,
-        passwordSalt,
+        passwordHash: desktop ? undefined : passwordHash,
+        passwordSalt: desktop ? undefined : passwordSalt,
         failedAttempts: failedAttempts || 0,
         lockedUntil: lockedUntil || null,
       })

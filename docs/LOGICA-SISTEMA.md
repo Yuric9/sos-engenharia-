@@ -14,7 +14,7 @@ Número automático sequencial infinito; data de abertura; solicitante/setor/con
 
 ## Status
 
-ABERTA; EM_ANDAMENTO; PARALISADA; AGUARDANDO_MATERIAL; ATENDIDA; CONCLUIDA; CANCELADA. Paralisação exige motivo. Conclusão/cancelamento só podem ser reabertos por Admin.
+ABERTA; EM_ANDAMENTO; PARALISADA; AGUARDANDO_MATERIAL; ATENDIDA; CONCLUIDA; CANCELADA. Paralisação exige motivo (campo `pauseReason`, registrado no histórico). Conclusão/cancelamento só podem ser reabertos por Admin. As duas regras são conferidas na tela (`src/lib/orderRules.ts`) e no backend (`check_order_write` em `src-tauri/src/session.rs`).
 
 ## Progresso e resumo
 
@@ -59,7 +59,7 @@ A planilha Excel antiga será importada como base legada preservando número, da
 7. Ao carregar o PDF de uma O.S., o sistema tenta preencher número, data oficial e demais dados detectáveis; o PDF original fica anexado.
 8. PDF de materiais é apenas arquivado, sem interpretação dos itens.
 9. ADMIN tem acesso administrativo completo; no máximo 2 perfis ADMIN.
-10. OPERADOR não vê menus administrativos. Operador da Saúde vê só O.S. da Saúde; Educação, só Educação; Executivo, só Executivo. O Gabinete do Prefeito tem visão geral, sem funções administrativas.
+10. OPERADOR não vê menus administrativos. Operador da Saúde vê só O.S. da Saúde; Educação, só Educação; Executivo, só Executivo. O Gabinete do Prefeito tem visão geral, sem funções administrativas. No desktop o filtro é aplicado no Rust: o operador não recebe O.S. nem anexos de outras áreas.
 11. Obras são um módulo separado e não entram nas métricas do Dashboard de O.S.
 12. Todos podem consultar Obras; somente ADMIN cadastra ou edita.
 13. Medições de Obras são registro técnico, sem controle de pagamento.

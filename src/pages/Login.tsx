@@ -30,9 +30,9 @@ export default function Login({ onLogin }: { onLogin: (u: AppUser) => void }) {
         );
         if (isDesktopMode()) {
           const persisted = await saveDesktopSnapshot(SNAPSHOT_USERS, [admin]);
-          if (!persisted)
+          if (!persisted.ok)
             throw new Error(
-              'Não foi possível gravar o administrador no banco do HD externo. Confira se o HD continua conectado.'
+              `Não foi possível gravar o administrador no banco. Motivo: ${persisted.error}`
             );
         }
         if (!saveUsers([admin])) throw new Error('Não foi possível criar o administrador.');
@@ -62,7 +62,12 @@ export default function Login({ onLogin }: { onLogin: (u: AppUser) => void }) {
   return (
     <div className="login-page">
       <div className="login-institution">
-        <img src={SOS_WIDE_LOGO} alt="S.O.S — Gestão de obras e manutenções" />
+        <img
+          src={SOS_WIDE_LOGO}
+          alt="S.O.S — Gestão de obras e manutenções"
+          width={540}
+          height={135}
+        />
         <div>
           <span className="eyebrow">PREFEITURA DE TRINDADE</span>
           <h1>Departamento de Engenharia</h1>
@@ -112,11 +117,15 @@ export default function Login({ onLogin }: { onLogin: (u: AppUser) => void }) {
             />
           </label>
         )}
-        {error && <p className="login-error">{error}</p>}
+        {error && (
+          <p className="login-error" role="alert">
+            {error}
+          </p>
+        )}
         {notice && <p className="login-notice">{notice}</p>}
         <button disabled={busy} className="primary login-submit">
           <LogIn size={18} />
-          {busy ? 'Processando...' : firstAccess ? 'Criar administrador' : 'Entrar'}
+          {busy ? 'Processando…' : firstAccess ? 'Criar administrador' : 'Entrar'}
         </button>
         {!firstAccess && (
           <p className="hint">

@@ -16,11 +16,13 @@ jobs:
         with:
           node-version: 20
       - name: Install dependencies
-        run: npm install
+        run: npm ci
       - name: Formatting
         run: npm run format:check
       - name: Automated tests
         run: npm test
+      - name: Rust formatting
+        run: cargo fmt --check --manifest-path src-tauri/Cargo.toml
       - name: Typecheck
         run: npm run typecheck
       - name: UI audit
