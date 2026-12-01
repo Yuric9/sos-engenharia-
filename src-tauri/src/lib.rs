@@ -4,8 +4,6 @@ mod portable;
 mod registry;
 mod session;
 
-use std::path::{Component, Path};
-
 #[tauri::command]
 fn app_mode() -> String {
     if portable::is_portable() {
@@ -18,17 +16,19 @@ fn app_mode() -> String {
 fn database_location() -> String {
     database::database_location()
 }
+/// Cadastros, obras e usuários. A lista de usuários vem sem hash e salt de senha.
 #[tauri::command]
 fn load_snapshot(key: String) -> Result<Option<String>, String> {
-    database::load_snapshot(&key)
+    database::load_snapshot_public(&key)
 }
 #[tauri::command]
 fn save_snapshot(key: String, value_json: String) -> Result<(), String> {
     database::save_snapshot_checked(&key, &value_json)
 }
+/// Só depois do login, e só as O.S. que o perfil pode ver.
 #[tauri::command]
 fn load_orders() -> Result<Vec<String>, String> {
-    database::load_orders().map_err(|e| e.to_string())
+    database::load_orders(&session::require_login()?)
 }
 #[tauri::command]
 fn save_order(order_json: String) -> Result<(), String> {
@@ -52,43 +52,20 @@ fn save_attachment(
     mime_type: String,
     data_base64: String,
 ) -> Result<String, String> {
-    session::require_login()?;
-    database::save_attachment(os_id, &attachment_id, &file_name, &mime_type, &data_base64)
+    let s = session::require_login()?;
+    database::save_attachment_checked(&s, os_id, &attachment_id, &file_name, &mime_type, &data_base64)
 }
 #[tauri::command]
 fn read_attachment(stored_path: String, mime_type: String) -> Result<String, String> {
-    database::read_attachment(&stored_path, &mime_type)
+    database::read_attachment_checked(&session::require_login()?, &stored_path, &mime_type)
 }
 #[tauri::command]
 fn delete_attachment(stored_path: String) -> Result<(), String> {
-    session::require_login()?;
-    database::delete_attachment(&stored_path)
+    database::delete_attachment_checked(&session::require_login()?, &stored_path)
 }
 #[tauri::command]
 fn open_attachment(stored_path: String) -> Result<(), String> {
-    let rel = Path::new(&stored_path);
-    if rel.is_absolute() || rel.components().any(|c| !matches!(c, Component::Normal(_))) {
-        return Err("Caminho de anexo inválido".into());
-    }
-    let path = portable::data_root().join("anexos").join(rel);
-    if !path.is_file() {
-        return Err("Arquivo não encontrado no HD externo".into());
-    }
-    #[cfg(target_os = "windows")]
-    {
-        std::process::Command::new("cmd")
-            .arg("/C")
-            .arg("start")
-            .arg("")
-            .arg(&path)
-            .spawn()
-            .map_err(|e| e.to_string())?;
-        Ok(())
-    }
-    #[cfg(not(target_os = "windows"))]
-    {
-        Err("Abertura externa disponível na versão Windows.".into())
-    }
+    database::open_attachment_checked(&session::require_login()?, &stored_path)
 }
 #[tauri::command]
 fn backup_now() -> Result<String, String> {

@@ -119,22 +119,29 @@ fn safe_stored_path(stored: &str) -> std::result::Result<PathBuf, String> {
     Ok(attachments_root().join(rel))
 }
 
-pub fn save_attachment(
-    os_id: i64,
-    attachment_id: &str,
-    file_name: &str,
-    mime_type: &str,
-    data_base64: &str,
-) -> std::result::Result<String, String> {
+/// Caminho relativo do anexo dentro de `anexos/`: `os-{id}/{anexo}.{extensão}`.
+fn attachment_rel_path(os_id: i64, attachment_id: &str, file_name: &str) -> std::result::Result<PathBuf, String> {
     if os_id <= 0 {
         return Err("O.S. inválida para anexo".into());
     }
     if !safe_attachment_id(attachment_id) {
         return Err("Identificador de anexo inválido".into());
     }
+    let ext = extension_from_name(file_name)?;
+    Ok(PathBuf::from(format!("os-{}", os_id)).join(format!("{}.{}", attachment_id, ext)))
+}
+
+fn save_attachment(
+    os_id: i64,
+    attachment_id: &str,
+    file_name: &str,
+    mime_type: &str,
+    data_base64: &str,
+) -> std::result::Result<String, String> {
     if !mime_allowed(mime_type) {
         return Err("Tipo MIME não permitido".into());
     }
+    let rel = attachment_rel_path(os_id, attachment_id, file_name)?;
     let ext = extension_from_name(file_name)?;
     let bytes = STANDARD
         .decode(data_base64)
@@ -145,7 +152,6 @@ pub fn save_attachment(
     if bytes.len() > MAX_ATTACHMENT_BYTES {
         return Err("Anexo excede o limite de 10 MB".into());
     }
-    let rel = PathBuf::from(format!("os-{}", os_id)).join(format!("{}.{}", attachment_id, ext));
     let target = attachments_root().join(&rel);
     if let Some(parent) = target.parent() {
         fs::create_dir_all(parent).map_err(|e| e.to_string())?;
@@ -159,7 +165,7 @@ pub fn save_attachment(
     Ok(rel.to_string_lossy().replace('\\', "/"))
 }
 
-pub fn read_attachment(stored_path: &str, mime_type: &str) -> std::result::Result<String, String> {
+fn read_attachment(stored_path: &str, mime_type: &str) -> std::result::Result<String, String> {
     if !mime_allowed(mime_type) {
         return Err("Tipo MIME não permitido".into());
     }
@@ -171,12 +177,125 @@ pub fn read_attachment(stored_path: &str, mime_type: &str) -> std::result::Resul
     Ok(format!("data:{};base64,{}", mime_type, STANDARD.encode(bytes)))
 }
 
-pub fn delete_attachment(stored_path: &str) -> std::result::Result<(), String> {
+fn delete_attachment(stored_path: &str) -> std::result::Result<(), String> {
     let path = safe_stored_path(stored_path)?;
     if path.exists() {
         fs::remove_file(path).map_err(|e| e.to_string())?;
     }
     Ok(())
+}
+
+// ---------- permissões de anexos ----------
+//
+// Os anexos ficam em `anexos/os-{id}/`. O id é o de uma O.S. ou, no módulo Obras, o de uma
+// obra. Regras:
+// - anexo de uma O.S. gravada: vale a permissão da O.S. (operador só mexe na própria área);
+// - sem O.S. com esse id (obra, ou O.S. nova ainda não salva): qualquer usuário logado pode
+//   ver e incluir arquivos novos; substituir ou excluir um arquivo existente é só do Admin,
+//   porque obras só são editadas pelo Admin.
+
+/// Lê o id do dono do anexo a partir do caminho `os-{id}/arquivo`.
+fn attachment_owner_id(stored: &str) -> std::result::Result<i64, String> {
+    let invalid = || "Caminho de anexo inválido".to_string();
+    let rel = Path::new(stored);
+    let mut parts = rel.components();
+    let (Some(Component::Normal(folder)), Some(Component::Normal(_)), None) =
+        (parts.next(), parts.next(), parts.next())
+    else {
+        return Err(invalid());
+    };
+    folder
+        .to_str()
+        .and_then(|f| f.strip_prefix("os-"))
+        .and_then(|n| n.parse::<i64>().ok())
+        .filter(|id| *id > 0)
+        .ok_or_else(invalid)
+}
+
+fn find_order(id: i64) -> std::result::Result<Option<Value>, String> {
+    let conn = open().map_err(|e| e.to_string())?;
+    let raw: Option<String> = conn
+        .query_row(
+            "SELECT order_json FROM work_order_records WHERE id=?1",
+            params![id],
+            |r| r.get(0),
+        )
+        .optional()
+        .map_err(|e| e.to_string())?;
+    Ok(raw.and_then(|r| serde_json::from_str(&r).ok()))
+}
+
+#[derive(Clone, Copy, PartialEq, Eq, Debug)]
+enum AttachmentAccess {
+    /// Ver ou abrir o arquivo.
+    Read,
+    /// Incluir um arquivo que ainda não existe.
+    Create,
+    /// Substituir ou excluir um arquivo que já existe.
+    Change,
+}
+
+/// Decide se a sessão pode acessar um anexo. `order` é a O.S. dona do anexo, se existir.
+fn check_attachment_access(
+    session: &Session,
+    order: Option<&Value>,
+    access: AttachmentAccess,
+) -> std::result::Result<(), String> {
+    match order {
+        Some(order) if !session::can_read_order(session, order) => Err("Você não tem acesso a esta O.S.".into()),
+        Some(_) => Ok(()),
+        None if access == AttachmentAccess::Change && !session.is_admin() => {
+            Err("Somente o Admin pode alterar ou excluir este arquivo.".into())
+        }
+        None => Ok(()),
+    }
+}
+
+pub fn save_attachment_checked(
+    session: &Session,
+    os_id: i64,
+    attachment_id: &str,
+    file_name: &str,
+    mime_type: &str,
+    data_base64: &str,
+) -> std::result::Result<String, String> {
+    let rel = attachment_rel_path(os_id, attachment_id, file_name)?;
+    let access = if attachments_root().join(&rel).exists() {
+        AttachmentAccess::Change
+    } else {
+        AttachmentAccess::Create
+    };
+    check_attachment_access(session, find_order(os_id)?.as_ref(), access)?;
+    save_attachment(os_id, attachment_id, file_name, mime_type, data_base64)
+}
+
+pub fn read_attachment_checked(
+    session: &Session,
+    stored_path: &str,
+    mime_type: &str,
+) -> std::result::Result<String, String> {
+    let owner = find_order(attachment_owner_id(stored_path)?)?;
+    check_attachment_access(session, owner.as_ref(), AttachmentAccess::Read)?;
+    read_attachment(stored_path, mime_type)
+}
+
+pub fn delete_attachment_checked(session: &Session, stored_path: &str) -> std::result::Result<(), String> {
+    let owner = find_order(attachment_owner_id(stored_path)?)?;
+    check_attachment_access(session, owner.as_ref(), AttachmentAccess::Change)?;
+    delete_attachment(stored_path)
+}
+
+/// Abre o anexo no programa padrão do sistema (Word, visualizador de PDF etc.).
+pub fn open_attachment_checked(session: &Session, stored_path: &str) -> std::result::Result<(), String> {
+    let owner = find_order(attachment_owner_id(stored_path)?)?;
+    check_attachment_access(session, owner.as_ref(), AttachmentAccess::Read)?;
+    let path = safe_stored_path(stored_path)?;
+    if !path.is_file() {
+        return Err("Arquivo não encontrado no HD externo".into());
+    }
+    // `open` usa a API do sistema (ShellExecute no Windows), sem passar pelo `cmd`, então
+    // caminhos com `&`, `^` ou espaços abrem corretamente.
+    open::that_detached(&path).map_err(|e| format!("Não foi possível abrir o arquivo: {e}"))
 }
 
 fn migrate_legacy_attachment_files(order: &mut Value) -> std::result::Result<bool, String> {
@@ -321,6 +440,53 @@ pub fn load_snapshot(key: &str) -> std::result::Result<Option<String>, String> {
     .optional()
     .map_err(|e| e.to_string())
 }
+/// Campos de senha e de bloqueio: ficam só no backend e nunca vão para a tela.
+const CREDENTIAL_FIELDS: &[&str] = &["passwordHash", "passwordSalt", "failedAttempts", "lockedUntil"];
+
+/// Versão de `load_snapshot` usada pela tela: a lista de usuários vai sem hash e salt.
+pub fn load_snapshot_public(key: &str) -> std::result::Result<Option<String>, String> {
+    let raw = load_snapshot(key)?;
+    if key != SNAPSHOT_USERS {
+        return Ok(raw);
+    }
+    let Some(raw) = raw else { return Ok(None) };
+    let mut users: Vec<Value> = serde_json::from_str(&raw).map_err(|_| "Lista de usuários inválida".to_string())?;
+    for user in users.iter_mut().filter_map(Value::as_object_mut) {
+        user.remove("passwordHash");
+        user.remove("passwordSalt");
+    }
+    serde_json::to_string(&users).map(Some).map_err(|e| e.to_string())
+}
+
+/// A tela não conhece hash e salt. Quando ela devolve a lista de usuários, quem não teve a
+/// senha trocada mantém a credencial e o estado de bloqueio gravados no banco.
+fn keep_stored_credentials(incoming: &str, stored: Option<&str>) -> std::result::Result<String, String> {
+    let mut users: Vec<Value> = serde_json::from_str(incoming).map_err(|_| "Lista de usuários inválida".to_string())?;
+    let stored: Vec<Value> = stored
+        .and_then(|raw| serde_json::from_str(raw).ok())
+        .unwrap_or_default();
+    for user in users.iter_mut().filter_map(Value::as_object_mut) {
+        let new_password = user
+            .get("passwordHash")
+            .and_then(Value::as_str)
+            .is_some_and(|h| !h.is_empty());
+        if new_password {
+            continue;
+        }
+        let Some(id) = user.get("id").and_then(Value::as_i64) else {
+            continue;
+        };
+        let previous = stored.iter().find(|u| u.get("id").and_then(Value::as_i64) == Some(id));
+        for field in CREDENTIAL_FIELDS {
+            match previous.and_then(|p| p.get(*field)) {
+                Some(value) => user.insert((*field).into(), value.clone()),
+                None => user.remove(*field),
+            };
+        }
+    }
+    serde_json::to_string(&users).map_err(|e| e.to_string())
+}
+
 /// O.S. de anos anteriores ficam arquivadas (mesma regra do frontend). Feito aqui na
 /// inicialização porque, antes do login, o frontend não tem permissão para regravar O.S.
 fn archive_previous_years(conn: &mut Connection) -> Result<()> {
@@ -363,12 +529,17 @@ pub fn save_snapshot_checked(key: &str, value_json: &str) -> std::result::Result
     if !SNAPSHOT_KEYS.contains(&key) {
         return Err("Tipo de dado desconhecido".into());
     }
-    let exists = load_snapshot(key)?.is_some_and(|raw| raw.trim() != "[]");
+    let stored = load_snapshot(key)?;
+    let exists = stored.as_deref().is_some_and(|raw| raw.trim() != "[]");
     let actor = if exists {
         Some(session::require_admin()?.user_id)
     } else {
         session::current().map(|s| s.user_id)
     };
+    if key == SNAPSHOT_USERS {
+        let merged = keep_stored_credentials(value_json, stored.as_deref())?;
+        return save_snapshot(key, &merged, actor, true);
+    }
     save_snapshot(key, value_json, actor, true)
 }
 
@@ -413,19 +584,33 @@ fn save_snapshot_json(conn: &Connection, key: &str, value_json: &str) -> Result<
     Ok(())
 }
 
-pub fn load_orders() -> Result<Vec<String>> {
-    let conn = open()?;
-    let mut stmt = conn.prepare("SELECT order_json FROM work_order_records ORDER BY id DESC")?;
-    let rows = stmt.query_map([], |r| r.get::<_, String>(0))?;
+/// Devolve só as O.S. que a sessão pode ver (operador: só a própria área).
+pub fn load_orders(session: &Session) -> std::result::Result<Vec<String>, String> {
+    let conn = open().map_err(|e| e.to_string())?;
+    let mut stmt = conn
+        .prepare("SELECT order_json FROM work_order_records ORDER BY id DESC")
+        .map_err(|e| e.to_string())?;
+    let rows = stmt
+        .query_map([], |r| r.get::<_, String>(0))
+        .map_err(|e| e.to_string())?;
     let mut out = Vec::new();
     for row in rows {
-        out.push(row?)
+        let raw = row.map_err(|e| e.to_string())?;
+        let visible = session.sees_all()
+            || serde_json::from_str::<Value>(&raw).is_ok_and(|order| session::can_read_order(session, &order));
+        if visible {
+            out.push(raw);
+        }
     }
     Ok(out)
 }
 
 pub fn save_order(order_json: &str, session: &Session) -> std::result::Result<(), String> {
     let user_id = Some(session.user_id);
+    // A permissão é conferida antes de `prepare_order`, que pode gravar arquivos de anexo.
+    let incoming: Value = serde_json::from_str(order_json).map_err(|_| "JSON de O.S. inválido".to_string())?;
+    let incoming_id = incoming.get("id").and_then(Value::as_i64).ok_or("O.S. sem id válido")?;
+    session::check_order_write(session, find_order(incoming_id)?.as_ref(), &incoming)?;
     let (id, number, json) = prepare_order(order_json)?;
     let mut conn = open().map_err(|e| e.to_string())?;
     let tx = conn.transaction().map_err(|e| e.to_string())?;
@@ -441,9 +626,8 @@ pub fn save_order(order_json: &str, session: &Session) -> std::result::Result<()
         .as_deref()
         .and_then(|raw| serde_json::from_str::<Value>(raw).ok());
     let after_value: Value = serde_json::from_str(&json).map_err(|e| e.to_string())?;
-    if !session::can_write_order(session, before_value.as_ref(), &after_value) {
-        return Err("Você não tem acesso a esta O.S.".into());
-    }
+    // Confere de novo dentro da transação, com a versão que vai ser substituída.
+    session::check_order_write(session, before_value.as_ref(), &after_value)?;
     tx.execute("INSERT INTO work_order_records(id,number,order_json,updated_at) VALUES(?1,?2,?3,CURRENT_TIMESTAMP) ON CONFLICT(id) DO UPDATE SET number=excluded.number,order_json=excluded.order_json,updated_at=CURRENT_TIMESTAMP",params![id,number,&json]).map_err(|e|e.to_string())?;
     audit(
         &tx,
@@ -553,4 +737,85 @@ fn backup_daily() -> std::io::Result<Option<String>> {
     let conn = open().map_err(|e| std::io::Error::other(e.to_string()))?;
     conn.execute("INSERT INTO settings(key,value,updated_at) VALUES('last_auto_backup',?1,CURRENT_TIMESTAMP) ON CONFLICT(key) DO UPDATE SET value=excluded.value,updated_at=CURRENT_TIMESTAMP",params![today]).map_err(|e|std::io::Error::other(e.to_string()))?;
     Ok(Some(path))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::session::{Role, Scope};
+    use serde_json::json;
+
+    fn operador(scope: Scope) -> Session {
+        Session {
+            user_id: 2,
+            role: Role::Operador,
+            scope,
+        }
+    }
+    fn admin() -> Session {
+        Session {
+            user_id: 1,
+            role: Role::Admin,
+            scope: Scope::Executivo,
+        }
+    }
+
+    #[test]
+    fn le_dono_do_anexo_pelo_caminho() {
+        assert_eq!(attachment_owner_id("os-42/abc.pdf"), Ok(42));
+        assert!(attachment_owner_id("os-42").is_err());
+        assert!(attachment_owner_id("os-42/sub/abc.pdf").is_err());
+        assert!(attachment_owner_id("../os-42/abc.pdf").is_err());
+        assert!(attachment_owner_id("outra/abc.pdf").is_err());
+        assert!(attachment_owner_id("os-0/abc.pdf").is_err());
+    }
+
+    #[test]
+    fn anexo_de_os_segue_a_area_da_os() {
+        let os_educacao = json!({"secretaria": "Educação"});
+        let saude = operador(Scope::Saude);
+        for access in [
+            AttachmentAccess::Read,
+            AttachmentAccess::Create,
+            AttachmentAccess::Change,
+        ] {
+            assert!(check_attachment_access(&saude, Some(&os_educacao), access).is_err());
+            assert!(check_attachment_access(&operador(Scope::Educacao), Some(&os_educacao), access).is_ok());
+            assert!(check_attachment_access(&admin(), Some(&os_educacao), access).is_ok());
+        }
+    }
+
+    #[test]
+    fn anexo_sem_os_so_admin_altera() {
+        let saude = operador(Scope::Saude);
+        assert!(check_attachment_access(&saude, None, AttachmentAccess::Read).is_ok());
+        assert!(check_attachment_access(&saude, None, AttachmentAccess::Create).is_ok());
+        assert!(check_attachment_access(&saude, None, AttachmentAccess::Change).is_err());
+        assert!(check_attachment_access(&admin(), None, AttachmentAccess::Change).is_ok());
+    }
+
+    #[test]
+    fn senha_gravada_e_mantida_quando_a_tela_nao_envia() {
+        let stored = json!([
+            {"id": 1, "login": "admin", "passwordHash": "h1", "passwordSalt": "s1", "failedAttempts": 3, "lockedUntil": null},
+            {"id": 2, "login": "ana", "passwordHash": "h2", "passwordSalt": "s2", "failedAttempts": 0, "lockedUntil": null}
+        ])
+        .to_string();
+        let incoming = json!([
+            {"id": 1, "login": "admin", "name": "Novo nome", "failedAttempts": 0},
+            {"id": 2, "login": "ana", "passwordHash": "novo", "passwordSalt": "sal", "failedAttempts": 0, "lockedUntil": null},
+            {"id": 3, "login": "sem-senha"}
+        ])
+        .to_string();
+        let merged: Vec<Value> =
+            serde_json::from_str(&keep_stored_credentials(&incoming, Some(&stored)).unwrap()).unwrap();
+        assert_eq!(merged[0]["passwordHash"], "h1");
+        assert_eq!(
+            merged[0]["failedAttempts"], 3,
+            "a tela não zera o contador de tentativas"
+        );
+        assert_eq!(merged[0]["name"], "Novo nome");
+        assert_eq!(merged[1]["passwordHash"], "novo", "senha trocada pelo Admin é gravada");
+        assert!(merged[2].get("passwordHash").is_none());
+    }
 }

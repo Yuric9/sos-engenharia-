@@ -122,13 +122,39 @@ fn strip_accents(text: &str) -> String {
         .collect()
 }
 
-/// Operador só grava O.S. da própria área (antes e depois da alteração).
-pub fn can_write_order(session: &Session, before: Option<&Value>, after: &Value) -> bool {
-    if session.sees_all() {
-        return true;
+/// Admin e Gabinete veem todas as O.S.; os demais operadores só as da própria área.
+pub fn can_read_order(session: &Session, order: &Value) -> bool {
+    session.sees_all() || order_scope(order) == session.scope
+}
+
+/// Status que encerram a O.S.: depois deles, só o Admin pode mudar o status de novo.
+const CLOSED_STATUSES: &[&str] = &["CONCLUIDA", "CANCELADA"];
+
+fn status_of(order: &Value) -> &str {
+    order.get("status").and_then(Value::as_str).unwrap_or("")
+}
+
+/// Regras de gravação de uma O.S. (mesmas de `docs/LOGICA-SISTEMA.md`):
+/// - operador só grava O.S. da própria área, antes e depois da alteração;
+/// - O.S. concluída ou cancelada só é reaberta (muda de status) pelo Admin;
+/// - ao paralisar uma O.S. é obrigatório informar o motivo (`pauseReason`).
+pub fn check_order_write(session: &Session, before: Option<&Value>, after: &Value) -> Result<(), String> {
+    let readable = |order: &Value| can_read_order(session, order);
+    if !readable(after) || before.is_some_and(|b| !readable(b)) {
+        return Err("Você não tem acesso a esta O.S.".into());
     }
-    let same_scope = |order: &Value| order_scope(order) == session.scope;
-    same_scope(after) && before.map_or(true, same_scope)
+    let new_status = status_of(after);
+    if let Some(previous) = before.map(status_of) {
+        if CLOSED_STATUSES.contains(&previous) && previous != new_status && !session.is_admin() {
+            return Err("Somente o Admin pode reabrir uma O.S. concluída ou cancelada.".into());
+        }
+    }
+    let became_paused = new_status == "PARALISADA" && before.map_or(true, |b| status_of(b) != "PARALISADA");
+    let reason = after.get("pauseReason").and_then(Value::as_str).unwrap_or("").trim();
+    if became_paused && reason.is_empty() {
+        return Err("Informe o motivo da paralisação.".into());
+    }
+    Ok(())
 }
 
 #[derive(Debug, PartialEq, Eq, Serialize)]
@@ -362,23 +388,64 @@ mod tests {
         );
     }
 
-    #[test]
-    fn operador_so_grava_a_propria_area() {
-        let saude = Session {
+    fn operador(scope: Scope) -> Session {
+        Session {
             user_id: 2,
             role: Role::Operador,
-            scope: Scope::Saude,
-        };
-        let os_saude = json!({"secretaria": "Saúde"});
+            scope,
+        }
+    }
+    fn admin() -> Session {
+        Session {
+            user_id: 1,
+            role: Role::Admin,
+            scope: Scope::Executivo,
+        }
+    }
+
+    #[test]
+    fn operador_so_grava_a_propria_area() {
+        let saude = operador(Scope::Saude);
+        let os_saude = json!({"secretaria": "Saúde", "status": "ABERTA"});
+        let os_educacao = json!({"secretaria": "Educação", "status": "ABERTA"});
+        assert!(check_order_write(&saude, None, &os_saude).is_ok());
+        assert!(check_order_write(&saude, None, &os_educacao).is_err());
+        assert!(check_order_write(&saude, Some(&os_educacao), &os_saude).is_err());
+        assert!(check_order_write(&operador(Scope::Gabinete), None, &os_educacao).is_ok());
+    }
+
+    #[test]
+    fn operador_so_le_a_propria_area() {
         let os_educacao = json!({"secretaria": "Educação"});
-        assert!(can_write_order(&saude, None, &os_saude));
-        assert!(!can_write_order(&saude, None, &os_educacao));
-        assert!(!can_write_order(&saude, Some(&os_educacao), &os_saude));
-        let gabinete = Session {
-            user_id: 3,
-            role: Role::Operador,
-            scope: Scope::Gabinete,
-        };
-        assert!(can_write_order(&gabinete, None, &os_educacao));
+        assert!(!can_read_order(&operador(Scope::Saude), &os_educacao));
+        assert!(can_read_order(&operador(Scope::Educacao), &os_educacao));
+        assert!(can_read_order(&operador(Scope::Gabinete), &os_educacao));
+        assert!(can_read_order(&admin(), &os_educacao));
+    }
+
+    #[test]
+    fn so_admin_reabre_os_encerrada() {
+        let concluida = json!({"secretaria": "Saúde", "status": "CONCLUIDA"});
+        let reaberta = json!({"secretaria": "Saúde", "status": "EM_ANDAMENTO"});
+        let editada = json!({"secretaria": "Saúde", "status": "CONCLUIDA", "observations": "ok"});
+        let err = check_order_write(&operador(Scope::Saude), Some(&concluida), &reaberta).unwrap_err();
+        assert!(err.contains("Admin"));
+        assert!(check_order_write(&operador(Scope::Gabinete), Some(&concluida), &reaberta).is_err());
+        assert!(check_order_write(&admin(), Some(&concluida), &reaberta).is_ok());
+        // editar outros campos sem mudar o status continua permitido
+        assert!(check_order_write(&operador(Scope::Saude), Some(&concluida), &editada).is_ok());
+    }
+
+    #[test]
+    fn paralisacao_exige_motivo() {
+        let aberta = json!({"secretaria": "Saúde", "status": "ABERTA"});
+        let sem_motivo = json!({"secretaria": "Saúde", "status": "PARALISADA", "pauseReason": "  "});
+        let com_motivo = json!({"secretaria": "Saúde", "status": "PARALISADA", "pauseReason": "Falta de material"});
+        let err = check_order_write(&admin(), Some(&aberta), &sem_motivo).unwrap_err();
+        assert!(err.contains("motivo"));
+        assert!(check_order_write(&admin(), None, &sem_motivo).is_err());
+        assert!(check_order_write(&admin(), Some(&aberta), &com_motivo).is_ok());
+        // O.S. antigas que já estavam paralisadas sem motivo continuam editáveis
+        assert!(check_order_write(&admin(), Some(&sem_motivo), &sem_motivo).is_ok());
     }
 }
