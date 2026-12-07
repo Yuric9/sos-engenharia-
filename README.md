@@ -13,8 +13,10 @@ Versão atual: **0.6.0**
 
 ## Como rodar
 
+Requer Node.js 22 ou superior. As versões das dependências ficam travadas no `package-lock.json`.
+
 ```bash
-npm install
+npm ci               # instala exatamente as versões do package-lock.json
 npm run dev          # versão web em http://localhost:5173
 npm run tauri dev    # versão desktop (exige Rust instalado)
 ```
